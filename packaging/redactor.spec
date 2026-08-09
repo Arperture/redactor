@@ -11,12 +11,18 @@ Windows, ``Redactor.app`` on macOS).  PyInstaller is not a cross-compiler: build
 on the OS you want to target.
 """
 
+import os
 import sys
-from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
 
 block_cipher = None
+
+# PyInstaller injects SPECPATH (the directory containing this spec). Resolve the
+# launcher and the importable project root from it so the build works regardless
+# of the current working directory (locally or in CI).
+SPEC_DIR = SPECPATH  # noqa: F821 - provided by PyInstaller at exec time
+PROJECT_ROOT = os.path.dirname(SPEC_DIR)
 
 hiddenimports = []
 # Pillow's Tk bridge is imported lazily; make sure it's bundled.
@@ -30,8 +36,8 @@ except Exception:
     pass
 
 a = Analysis(
-    ["launcher.py"],
-    pathex=[str(Path(".").resolve().parent)],
+    [os.path.join(SPEC_DIR, "launcher.py")],
+    pathex=[PROJECT_ROOT],
     binaries=[],
     datas=[],
     hiddenimports=hiddenimports,
