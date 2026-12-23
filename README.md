@@ -2,9 +2,9 @@
 
 **A desktop app that redacts personal information from documents — 100% offline.**
 
-Drop in PDFs, images, Word documents, text files, or a whole `.zip`, and Redactor
-blacks out (or blurs) Social Security numbers, credit/debit card numbers, bank
-account and routing numbers, IBANs, emails, and phone numbers — **so you can share
+Drop in PDFs, images, Word and Excel files, bank downloads, or a whole `.zip`, and
+Redactor blacks out (or blurs) Social Security numbers, tax IDs, credit/debit card
+numbers, bank account and routing numbers, names, emails, and phone numbers — **so you can share
 or upload a document without leaking the sensitive parts.**
 
 Nothing is sent anywhere. All detection and redaction happens locally on your
@@ -24,6 +24,11 @@ data:
   (and blank overlapping image pixels), so the redacted text is *gone*, not hidden.
 - **Word / text files** have the sensitive characters physically replaced with
   block glyphs (`█`).
+- **Excel copies** hold values only: formulas become their last result, and charts,
+  pictures, pivot tables and macros are left out because they can hide copies of the
+  data. The copy is always saved as `.xlsx`.
+- **Word files** can hold pictures, tracked changes, comments and footnotes that are not
+  checked; the log says so when a file has any.
 - **Images / scans** have the pixels painted over (or pixelated + blurred).
 
 There's an automated test that redacts a document and then re-extracts its text to
@@ -38,28 +43,37 @@ full value.
 | Category | On by default | Notes |
 |---|---|---|
 | Social Security numbers | ✅ | `NNN-NN-NNNN`; invalid ranges filtered out |
+| Tax IDs (EIN, ITIN) | ✅ | `NN-NNNNNNN`, or nine digits after a tax-ID label |
 | Credit / debit cards | ✅ | 13–19 digits, validated with the Luhn checksum |
-| Bank routing numbers | ✅ | 9-digit ABA, checksum-validated, keyword-anchored |
+| Bank routing numbers | ✅ | 9-digit ABA, checksum-validated; needs a label, or the number line of a check |
 | IBAN account numbers | ✅ | international bank account numbers |
-| Account numbers | ✅ | digit runs near an "account"/"acct" label |
+| Account numbers | ✅ | digit runs near an "account"/"acct" label, or on the number line of a check |
 | Email addresses | ✅ | |
 | Phone numbers | ✅ | North-American formats |
 | IP addresses | ⬜ | off by default (noisy) |
 | Mailing addresses | ⬜ | street lines, "City, ST ZIP", PO boxes |
-| Person names | ⬜ | titled/labelled names; full NER with the optional `nlp` extra |
+| Person names | ✅ | titled/labelled names and name columns; full NER with the optional `nlp` extra |
 | **Custom pattern** | — | add your own regex for anything else |
 
 Detection is tuned for **precision** (few false positives): a bare 9-digit number
 with no separators or context is *not* flagged as an SSN, for example. Turn on
 "aggressive account detection" if you'd rather over-redact.
 
+### Tables and columns
+
+In CSV, Excel, Word, PDF, scanned and plain-text tables, a value is judged by its
+heading: a bare `000123456789` is hidden under "Account Number", and everyone under
+"Employee" is hidden. Headings carry over to later pages of a PDF. A column with no
+heading, or an unusual one, is only checked value by value.
+
 ### Names & addresses
 
-Names and addresses are **opt-in** (tick them in the app, or `--types name,address`)
-because they're inherently noisier than structured IDs. Two modes:
+Names are on by default. Addresses are **opt-in** (tick them in the app) because they
+are noisier. Two modes:
 
 - **Regex only** (default, no extra install) — catches **addresses** well, and names
-  that are titled ("Dr. Chen") or labelled ("Account holder: …", "Dear …").
+  that are titled ("Dr. Chen"), labelled ("Account holder: …", "Dear …") or in a name
+  column. A name in the middle of a sentence or a transaction memo is missed.
 - **Full NER** — install the optional model to also catch *arbitrary* names anywhere:
 
   ```bash
@@ -74,7 +88,8 @@ because they're inherently noisier than structured IDs. Two modes:
 
 ## Supported files
 
-`.pdf` · `.docx` · `.txt` `.csv` `.md` `.json` `.log` · `.png` `.jpg` `.tiff`
+`.pdf` · `.docx` · `.xlsx` `.xlsm` · `.csv` `.tsv` `.txt` `.md` `.json` `.log` ·
+`.qbo` `.ofx` `.qfx` `.iif` (bank and QuickBooks downloads) · `.png` `.jpg` `.tiff`
 `.bmp` `.gif` `.webp` · `.zip` (processed recursively)
 
 ---
@@ -183,6 +198,8 @@ redactor/
   image_redactor.py # images — box or blur, OCR-driven
   docx_redactor.py  # Word documents
   archive.py        # .zip (recursive, zip-slip / zip-bomb guards)
+  tables.py         # column headings -> what each cell holds
+  xlsx_redactor.py  # Excel workbooks
   pipeline.py       # format dispatch + batch/directory orchestration
   config.py         # one settings object shared by GUI & CLI
   cli.py            # command-line interface

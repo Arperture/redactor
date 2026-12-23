@@ -42,8 +42,8 @@ class RedactorApp:
         self._dnd = root is not None
         self.root = root or tk.Tk()
         self.root.title(APP_TITLE)
-        self.root.geometry("860x720")
-        self.root.minsize(760, 620)
+        self.root.geometry("980x720")
+        self.root.minsize(900, 660)
 
         self.inputs: list[Path] = []
         self.msg_queue: "queue.Queue" = queue.Queue()
@@ -108,10 +108,12 @@ class RedactorApp:
         cat_frame.pack(fill="x", pady=4)
         self.cat_vars: dict[str, "tk.BooleanVar"] = {}
         defaults = set(default_categories())
-        for name in all_categories():
+        for i, name in enumerate(all_categories()):
             var = tk.BooleanVar(value=name in defaults)
             self.cat_vars[name] = var
-            ttk.Checkbutton(cat_frame, text=REGISTRY[name].label, variable=var).pack(anchor="w")
+            ttk.Checkbutton(cat_frame, text=REGISTRY[name].label, variable=var).grid(
+                row=i // 2, column=i % 2, sticky="w", padx=(0, 6)
+            )
 
         style_frame = ttk.LabelFrame(opts, text="Style & options")
         style_frame.pack(fill="x", pady=4)

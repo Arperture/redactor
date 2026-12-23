@@ -16,20 +16,30 @@ from .image_redactor import redact_image_file
 from .pdf_redactor import redact_pdf
 from .report import FileReport, RedactionReport
 from .text_redactor import redact_text_file
+from .xlsx_redactor import redact_xlsx
 
 ProgressCallback = Callable[[int, int, str], None]
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp"}
-TEXT_EXTS = {".txt", ".text", ".md", ".csv", ".tsv", ".log", ".json"}
+TEXT_EXTS = {".txt", ".text", ".md", ".csv", ".tsv", ".log", ".json",
+             ".iif", ".ofx", ".qbo", ".qfx"}
 PDF_EXTS = {".pdf"}
 DOCX_EXTS = {".docx"}
+XLSX_EXTS = {".xlsx", ".xlsm"}
 ARCHIVE_EXTS = {".zip"}
 
-SUPPORTED_EXTS = IMAGE_EXTS | TEXT_EXTS | PDF_EXTS | DOCX_EXTS | ARCHIVE_EXTS
+SUPPORTED_EXTS = IMAGE_EXTS | TEXT_EXTS | PDF_EXTS | DOCX_EXTS | XLSX_EXTS | ARCHIVE_EXTS
 
 
 def is_supported(path: Path) -> bool:
     return path.suffix.lower() in SUPPORTED_EXTS
+
+
+def unsupported_message(path: Path) -> str:
+    ext = path.suffix.lower()
+    newer = {".xls": ".xlsx", ".doc": ".docx"}.get(ext)
+    hint = f"; open it and save it as {newer} first" if newer else ""
+    return f"unsupported file type '{ext}'; skipped{hint}"
 
 
 def output_name(source: Path, config: RedactionConfig) -> str:
@@ -43,6 +53,8 @@ def redact_file(source: Path, output: Path, config: RedactionConfig) -> FileRepo
         return redact_pdf(source, output, config)
     if ext in DOCX_EXTS:
         return redact_docx(source, output, config)
+    if ext in XLSX_EXTS:
+        return redact_xlsx(source, output, config)
     if ext in IMAGE_EXTS:
         return redact_image_file(source, output, config)
     if ext in TEXT_EXTS:
@@ -52,7 +64,7 @@ def redact_file(source: Path, output: Path, config: RedactionConfig) -> FileRepo
 
         return redact_archive(source, output, config)
     report = FileReport(source=source, output=None, kind="skipped")
-    report.warnings.append(f"unsupported file type '{ext}'; skipped")
+    report.warnings.append(unsupported_message(source))
     return report
 
 
@@ -98,7 +110,7 @@ def redact_inputs(
         if not is_supported(source):
             if skip_unsupported:
                 fr = FileReport(source=source, output=None, kind="skipped")
-                fr.warnings.append(f"unsupported file type '{source.suffix}'; skipped")
+                fr.warnings.append(unsupported_message(source))
                 report.add(fr)
             continue
         output = _resolve_output(source, out_dir, base_dir, config)

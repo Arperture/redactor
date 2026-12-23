@@ -10,7 +10,7 @@ Nothing in this package makes network calls.
 
 from __future__ import annotations
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 from .config import CustomPattern, RedactionConfig
 from .detectors import all_categories, default_categories

@@ -13,20 +13,27 @@ from pathlib import Path
 from .config import RedactionConfig
 from .detectors import find_matches, merge_redaction_spans
 from .report import FileReport
+from .tables import TableReader, add_matches, grid_row, shift, value_matches
 from .text_redactor import BLOCK
 
 
-def _iter_paragraphs(container):
+def _iter_paragraphs(container, reader, category=None):
+    """Yield ``(paragraph, category_from_table_heading, tabbed_matches)``."""
+    tabs = reader()  # columns lined up with tabs instead of a real table
     for p in getattr(container, "paragraphs", []):
-        yield p
+        yield p, category, tabs
     for table in getattr(container, "tables", []):
+        headings = reader()
         for row in table.rows:
-            for cell in row.cells:
-                yield from _iter_paragraphs(cell)
+            cells = row.cells
+            found = {int(c.x0): m[0].category
+                     for c, m in headings.read([grid_row(cell.text for cell in cells)])}
+            for i, cell in enumerate(cells):
+                yield from _iter_paragraphs(cell, reader, found.get(i))
 
 
-def _all_paragraphs(document):
-    yield from _iter_paragraphs(document)
+def _all_paragraphs(document, reader):
+    yield from _iter_paragraphs(document, reader)
     for section in document.sections:
         for part in (
             "header",
@@ -41,11 +48,54 @@ def _all_paragraphs(document):
             except Exception:  # pragma: no cover
                 continue
             if hf is not None:
-                yield from _iter_paragraphs(hf)
+                yield from _iter_paragraphs(hf, reader)
 
 
-def _redact_paragraph(paragraph, config: RedactionConfig, opts, custom, report: FileReport) -> None:
-    runs = paragraph.runs
+def _runs(paragraph) -> list:
+    """All runs of a paragraph, including those inside links and form fields."""
+    from docx.text.run import Run
+
+    p = paragraph._p
+    return [Run(r, paragraph) for r in p.xpath(".//w:r") if r.xpath("ancestor::w:p[1]")[0] is p]
+
+
+def _text_boxes(document) -> list:
+    """Paragraphs inside text boxes, which python-docx does not list."""
+    from docx.text.paragraph import Paragraph
+
+    return [Paragraph(p, part) for part in document.part.package.iter_parts()
+            if hasattr(part, "element") for p in part.element.xpath("//w:txbxContent//w:p")]
+
+
+def _redact_links(document, config: RedactionConfig, opts, custom, report: FileReport) -> None:
+    for part in document.part.package.iter_parts():
+        for rel in part.rels.values():
+            if rel.is_external and rel.reltype.endswith("/hyperlink"):
+                matches = find_matches(rel.target_ref, config.categories, opts, custom)
+                if matches:
+                    rel._target = "about:blank"
+                    report.add(matches[0].category)
+
+
+def _warn_unchecked(document, report: FileReport) -> None:
+    parts = list(document.part.package.iter_parts())
+    names = " ".join(str(p.partname) for p in parts)
+    body = document.element
+    found = [label for label, present in (
+        ("picture(s)", "/word/media/" in names),
+        ("tracked changes", bool(body.xpath("//w:del|//w:moveFrom"))),
+        ("comments", "/word/comments" in names),
+        ("footnotes", bool(body.xpath("//w:footnoteReference|//w:endnoteReference"))),
+        ("embedded file(s)", "/word/embeddings/" in names or "/word/charts/" in names),
+    ) if present]
+    if found:
+        report.warnings.append("contains " + ", ".join(found) + " that were NOT checked")
+
+
+def _redact_paragraph(
+    paragraph, category, tabs, config: RedactionConfig, opts, custom, report: FileReport
+) -> None:
+    runs = _runs(paragraph)
     if not runs:
         return
     char_map: list[tuple[int, int]] = []
@@ -58,7 +108,13 @@ def _redact_paragraph(paragraph, config: RedactionConfig, opts, custom, report: 
     if not text:
         return
 
-    matches = find_matches(text, config.categories, opts, custom)
+    extra = value_matches(category, text, opts, exact=True) if category else []
+    if "\t" in text:
+        cells, pos = grid_row(text.split("\t")), 0
+        for cell in cells:
+            cell.start, pos = pos, pos + len(cell.text) + 1
+        extra += [shift(m, c.start) for c, found in tabs.read([cells]) for m in found]
+    matches = add_matches(find_matches(text, config.categories, opts, custom), extra)
     if not matches:
         return
 
@@ -102,8 +158,15 @@ def redact_docx(source: Path, output: Path, config: RedactionConfig) -> FileRepo
 
     opts = config.detector_options()
     custom = config.custom_detectors()
-    for paragraph in _all_paragraphs(document):
-        _redact_paragraph(paragraph, config, opts, custom, report)
+    for paragraph, category, tabs in _all_paragraphs(
+        document, lambda: TableReader(config.categories, opts)
+    ):
+        _redact_paragraph(paragraph, category, tabs, config, opts, custom, report)
+    no_tabs = TableReader((), opts)
+    for paragraph in _text_boxes(document):
+        _redact_paragraph(paragraph, None, no_tabs, config, opts, custom, report)
+    _redact_links(document, config, opts, custom, report)
+    _warn_unchecked(document, report)
 
     if config.strip_metadata:
         _strip_metadata(document)

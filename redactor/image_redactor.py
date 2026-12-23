@@ -15,6 +15,7 @@ from .config import RedactionConfig
 from .detectors import find_matches, merge_redaction_spans
 from .ocr import OcrWord, image_to_lines, ocr_available, ocr_reason_unavailable
 from .report import FileReport
+from .tables import TableReader, add_matches, layout_matches
 
 
 def _word_positions(line_text: str, words: list[OcrWord]) -> list[tuple[int, int]]:
@@ -27,6 +28,15 @@ def _word_positions(line_text: str, words: list[OcrWord]) -> list[tuple[int, int
         positions.append((start, end))
         cursor = end + 1  # account for the single joining space
     return positions
+
+
+def ocr_table_matches(lines, reader: TableReader) -> dict:
+    """Matches found by column heading, keyed by line index."""
+    return layout_matches(
+        [(text, [(s, e, w.box) for w, (s, e) in zip(words, _word_positions(text, words))])
+         for text, words in lines],
+        reader, gap=1.0,
+    )
 
 
 def _rects_for_span(
@@ -78,7 +88,7 @@ def _obscure(image, draw, rect, config: RedactionConfig) -> None:
         draw.rectangle([x0, y0, x1, y1], fill=config.box_color)
 
 
-def redact_pil_image(image, config: RedactionConfig):
+def redact_pil_image(image, config: RedactionConfig, reader: TableReader | None = None):
     """Redact a PIL image in place-ish.
 
     Returns ``(redacted_image, counts, warnings)``.  The image is always returned
@@ -106,10 +116,13 @@ def redact_pil_image(image, config: RedactionConfig):
     custom = config.custom_detectors()
 
     lines = image_to_lines(image, lang=config.ocr_lang)
+    extra = ocr_table_matches(lines, reader or TableReader(config.categories, opts, exact=False))
     if not lines:
         warnings.append("no readable text found; check this one by eye")
-    for line_text, words in lines:
-        matches = find_matches(line_text, config.categories, opts, custom)
+    for n, (line_text, words) in enumerate(lines):
+        matches = add_matches(
+            find_matches(line_text, config.categories, opts, custom), extra.get(n, [])
+        )
         if not matches:
             continue
         positions = _word_positions(line_text, words)

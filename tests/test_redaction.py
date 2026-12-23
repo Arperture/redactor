@@ -30,7 +30,8 @@ def _assert_scrubbed(text: str) -> None:
     assert "00012345" not in text        # account body gone
     assert "4111 1111 1111" not in text  # card body gone
     assert "jane.roe@example.com" not in text
-    assert "Jane Roe" in text            # non-PII preserved
+    assert "Jane Roe" not in text        # labelled name gone
+    assert "Customer:" in text           # surrounding text preserved
 
 
 # --- plain text -----------------------------------------------------------
@@ -50,14 +51,12 @@ def test_text_file_roundtrip(tmp_path: Path):
     assert report.redaction_count >= 4
 
 
-def test_text_name_and_address_redaction_opt_in():
-    """With name/address enabled, those values are removed; names/addresses are
-    left untouched under the default category set."""
+def test_text_address_redaction_opt_in():
+    """Names are removed by default; addresses only when asked for."""
     doc = "Dear Jordan Miller,\nYour package ships to 123 Main Street, Dallas, TX 75201."
 
-    # Default categories: name/address are opt-in, so they survive.
     default_out, _m, _s = redact_text(doc, RedactionConfig())
-    assert "Jordan Miller" in default_out
+    assert "Jordan Miller" not in default_out
     assert "123 Main Street" in default_out
 
     # Opt in explicitly (regex-only so the test is deterministic without spaCy).
