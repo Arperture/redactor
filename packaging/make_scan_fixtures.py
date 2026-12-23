@@ -1,8 +1,9 @@
-"""Write fake scans (photo, scanned PDF, text+image PDF) for the packaged-app check."""
+"""Write fake scans and a payroll workbook for the packaged-app check."""
 
 import sys
 from pathlib import Path
 
+import openpyxl
 import pymupdf
 
 out = Path(sys.argv[1])
@@ -21,3 +22,8 @@ for name, text in (("scanned.pdf", ""), ("mixed.pdf", "Please see the attached c
         page.insert_text((72, 72), text)
     page.insert_image(pymupdf.Rect(72, 100, 472, 220), stream=png)
     doc.save(out / name)
+
+book = openpyxl.Workbook()
+book.active.append(["Employee", "Account Number", "Net Pay"])
+book.active.append(["Maria Lopez", 555000123456, 1850])
+book.save(out / "payroll.xlsx")

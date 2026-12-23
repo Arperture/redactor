@@ -50,9 +50,11 @@ on Windows and Linux it is *not* bundled.
   certificate for distribution.
 
 ### macOS
-- The spec produces `Redactor.app`. For distribution outside your own machine you'll
+- The spec produces `Redactor.app`. Turn it into a drag-to-install DMG with
+  `pip install dmgbuild && python packaging/make_dmg.py release/Redactor.dmg`.
+- The icon and DMG background come from `packaging/make_artwork.py`.
+- For distribution outside your own machine you'll
   want to codesign and notarize it, otherwise Gatekeeper blocks it.
-- Use a `.icns` file for the icon via the `icon=` argument in the spec's `BUNDLE`.
 
 ### Linux
 - The output is a single binary. Tkinter must be available in the build Python

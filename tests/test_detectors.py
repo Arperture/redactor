@@ -103,22 +103,22 @@ def test_custom_pattern():
     assert [m for m in matches if m.category == "member"]
 
 
-# --- names & addresses (opt-in) -------------------------------------------
+# --- names & addresses ----------------------------------------------------
 
 # Deterministic regex-only options (ignore spaCy even if it happens to be
 # installed, so these assertions hold in any environment).
 _NO_NLP = DetectorOptions(use_nlp=False)
 
 
-def test_name_and_address_are_opt_in():
+def test_address_is_opt_in():
     from redactor.detectors import default_categories
 
-    assert "name" not in default_categories()
+    assert "name" in default_categories()
     assert "address" not in default_categories()
-    # With the default category set, a labelled name/address is left alone.
+    # With the default category set, a labelled address is left alone.
     text = "Account holder: Jordan Miller, 123 Main Street"
     cats = {m.category for m in find_matches(text)}
-    assert "name" not in cats and "address" not in cats
+    assert "name" in cats and "address" not in cats
 
 
 def test_name_detection_titled_and_labelled():

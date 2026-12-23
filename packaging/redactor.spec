@@ -57,30 +57,43 @@ if os.path.isdir(_tesseract):
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
-    [],
+ASSETS = os.path.join(SPEC_DIR, "assets")
+common = dict(
     name="Redactor",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
     console=False,  # windowed GUI app
     disable_windowed_traceback=False,
-    icon=None,
 )
 
-# On macOS, wrap the executable in a proper .app bundle.
 if sys.platform == "darwin":
+    # A .app is already a folder, so keep the files unpacked inside it.  That
+    # starts faster than a one-file build, which unpacks itself on every launch,
+    # and it is the layout Apple's signing and notarization expect.
+    sys.path.insert(0, PROJECT_ROOT)
+    from redactor import __version__
+
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, upx=False, **common)
+    coll = COLLECT(exe, a.binaries, a.zipfiles, a.datas, name="Redactor", upx=False)
     app = BUNDLE(
-        exe,
+        coll,
         name="Redactor.app",
-        icon=None,
+        icon=os.path.join(ASSETS, "icon.icns"),
         bundle_identifier="io.arperture.redactor",
+        version=__version__,
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.zipfiles,
+        a.datas,
+        [],
+        upx=True,
+        upx_exclude=[],
+        runtime_tmpdir=None,
+        icon=os.path.join(ASSETS, "icon.ico"),
+        **common,
     )

@@ -15,12 +15,14 @@ text are OCRed too, and matches inside them are blanked in place.
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 
 from .config import RedactionConfig
 from .detectors import find_matches, merge_redaction_spans
 from .ocr import ocr_available, ocr_reason_unavailable
 from .report import FileReport
+from .tables import TableReader, add_matches, layout_matches
 
 # Below this many non-whitespace characters a page is treated as scanned.
 _MIN_TEXT_CHARS = 8
@@ -59,6 +61,19 @@ def _iter_lines(page):
                 yield "".join(chars), boxes
 
 
+def _table_matches(pymupdf, page, lines, reader: TableReader) -> dict:
+    """Matches found by column heading, keyed by line index."""
+    upright = page.rotation_matrix  # landscape pages are often stored sideways
+    placed = []
+    for text, boxes in lines:
+        words = []
+        for m in re.finditer(r"\S+", text):
+            box = pymupdf.Rect(_union_box(boxes[m.start():m.end()])) * upright
+            words.append((m.start(), m.end(), tuple(box)))
+        placed.append((text, words))
+    return layout_matches(placed, reader, gap=0.45)
+
+
 def _union_box(boxes):
     xs0 = [b[0] for b in boxes]
     ys0 = [b[1] for b in boxes]
@@ -67,7 +82,9 @@ def _union_box(boxes):
     return (min(xs0), min(ys0), max(xs1), max(ys1))
 
 
-def _redact_text_page(pymupdf, page, config: RedactionConfig, report: FileReport) -> int:
+def _redact_text_page(
+    pymupdf, page, config: RedactionConfig, report: FileReport, reader: TableReader
+) -> int:
     """Add and apply redaction annotations for the text layer. Returns match count."""
     opts = config.detector_options()
     custom = config.custom_detectors()
@@ -76,8 +93,12 @@ def _redact_text_page(pymupdf, page, config: RedactionConfig, report: FileReport
     added = False
     covered = []
 
-    for line_text, boxes in _iter_lines(page):
-        matches = find_matches(line_text, config.categories, opts, custom)
+    lines = list(_iter_lines(page))
+    extra = _table_matches(pymupdf, page, lines, reader)
+    for n, (line_text, boxes) in enumerate(lines):
+        matches = add_matches(
+            find_matches(line_text, config.categories, opts, custom), extra.get(n, [])
+        )
         if not matches:
             continue
         for s, e in merge_redaction_spans(matches):
@@ -114,7 +135,7 @@ def _image_matches(pymupdf, page, config: RedactionConfig, report: FileReport):
     """OCR a page's images; return ``(rect, categories)`` for each match in them."""
     from PIL import Image
 
-    from .image_redactor import _rects_for_span, _word_positions
+    from .image_redactor import _rects_for_span, _word_positions, ocr_table_matches
     from .ocr import image_to_lines
 
     areas = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
@@ -133,8 +154,12 @@ def _image_matches(pymupdf, page, config: RedactionConfig, report: FileReport):
     image = Image.open(io.BytesIO(pix.tobytes("png")))
     opts, custom = config.detector_options(), config.custom_detectors()
     found = []
-    for line_text, words in image_to_lines(image, lang=config.ocr_lang):
-        matches = find_matches(line_text, config.categories, opts, custom)
+    lines = image_to_lines(image, lang=config.ocr_lang)
+    extra = ocr_table_matches(lines, TableReader(config.categories, opts, exact=False))
+    for n, (line_text, words) in enumerate(lines):
+        matches = add_matches(
+            find_matches(line_text, config.categories, opts, custom), extra.get(n, [])
+        )
         positions = _word_positions(line_text, words)
         for s, e in merge_redaction_spans(matches):
             categories = [m.category for m in matches if m.redact_start < e and m.redact_end > s]
@@ -150,7 +175,9 @@ def _page_is_scanned(page) -> bool:
     return len(page.get_text("text").strip()) < _MIN_TEXT_CHARS
 
 
-def _redacted_image_stream(pymupdf, page, config: RedactionConfig, report: FileReport) -> bytes:
+def _redacted_image_stream(
+    pymupdf, page, config: RedactionConfig, report: FileReport, reader: TableReader
+) -> bytes:
     """Rasterise *page*, redact it as an image, return PNG bytes."""
     from PIL import Image
 
@@ -159,7 +186,7 @@ def _redacted_image_stream(pymupdf, page, config: RedactionConfig, report: FileR
     zoom = _OCR_DPI / 72.0
     pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
     image = Image.open(io.BytesIO(pix.tobytes("png")))
-    redacted, counts, warnings = redact_pil_image(image, config)
+    redacted, counts, warnings = redact_pil_image(image, config, reader)
     report.counts_by_category.update(counts)
     report.redaction_count += sum(counts.values())
     for w in warnings:
@@ -200,6 +227,11 @@ def redact_pdf(source: Path, output: Path, config: RedactionConfig) -> FileRepor
             return report
 
     out = pymupdf.open()
+    # Shared by all pages: long tables often show their headings only once.
+    # Scans measure in pixels, so they keep their own.
+    text_reader, scan_reader = (
+        TableReader(config.categories, config.detector_options(), exact=False) for _ in range(2)
+    )
     try:
         for index in range(doc.page_count):
             page = doc[index]
@@ -208,11 +240,11 @@ def redact_pdf(source: Path, output: Path, config: RedactionConfig) -> FileRepor
             use_ocr = force_ocr or (config.ocr_mode == "auto" and scanned)
 
             if use_ocr and ocr_available():
-                stream = _redacted_image_stream(pymupdf, page, config, report)
+                stream = _redacted_image_stream(pymupdf, page, config, report, scan_reader)
                 new_page = out.new_page(width=page.rect.width, height=page.rect.height)
                 new_page.insert_image(new_page.rect, stream=stream)
             else:
-                _redact_text_page(pymupdf, page, config, report)
+                _redact_text_page(pymupdf, page, config, report, text_reader)
                 out.insert_pdf(doc, from_page=index, to_page=index)
 
         if config.strip_metadata:
