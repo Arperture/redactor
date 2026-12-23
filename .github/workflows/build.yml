@@ -69,6 +69,27 @@ jobs:
             Windows) (cd dist && 7z a ../release/Redactor-Windows.zip Redactor.exe) ;;
           esac
           ls -l release
+      # Prove the download opens and starts, not just that it was written.
+      - name: Verify macOS archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          zip=$(ls release/*.zip)
+          file "$zip"
+          unzip -tq "$zip"
+          cp "$zip" "$RUNNER_TEMP/check.zip"
+          cd "$RUNNER_TEMP"
+          open -a "Archive Utility" check.zip
+          for _ in $(seq 20); do [ -x Redactor.app/Contents/MacOS/Redactor ] && break; sleep 1; done
+          if [ -d Redactor.app ]; then echo "Archive Utility: expanded"; else
+            echo "::warning::Archive Utility did not expand the zip"; ditto -x -k check.zip .; fi
+          sleep 3
+          codesign --verify --verbose Redactor.app || echo "::warning::code signature does not verify"
+          Redactor.app/Contents/MacOS/Redactor & pid=$!
+          sleep 15
+          kill -0 $pid || { echo "::error::Redactor exited on launch"; exit 1; }
+          echo "Launch: still running after 15s"
+          kill $pid
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
