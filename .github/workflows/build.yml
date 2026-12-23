@@ -68,40 +68,51 @@ jobs:
           mkdir release
           case "$RUNNER_OS" in
             Linux)   tar -C dist -czf release/Redactor-Linux.tar.gz Redactor ;;
-            macOS)   ditto -c -k --keepParent dist/Redactor.app "release/Redactor-macOS-$(uname -m).zip" ;;
+            macOS)   pip install "dmgbuild>=1.6"
+                     python packaging/make_dmg.py "release/Redactor-macOS-$(uname -m).dmg" ;;
             Windows) (cd dist && 7z a ../release/Redactor-Windows.zip Redactor.exe) ;;
           esac
           ls -l release
       - name: Create scan fixtures
         if: runner.os == 'macOS'
         run: python packaging/make_scan_fixtures.py "$RUNNER_TEMP/scans"
-      # Prove the download opens and starts, not just that it was written.
-      - name: Verify macOS archive
+      # Prove the download installs and works, not just that it was written.
+      - name: Verify macOS installer
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          zip=$(ls release/*.zip)
-          file "$zip"
-          unzip -tq "$zip"
-          cp "$zip" "$RUNNER_TEMP/check.zip"
+          dmg=$PWD/$(ls release/*.dmg)
           cd "$RUNNER_TEMP"
-          open -a "Archive Utility" check.zip
-          for _ in $(seq 20); do [ -x Redactor.app/Contents/MacOS/Redactor ] && break; sleep 1; done
-          if [ -d Redactor.app ]; then echo "Archive Utility: expanded"; else
-            echo "::warning::Archive Utility did not expand the zip"; ditto -x -k check.zip .; fi
-          sleep 3
-          codesign --verify --verbose Redactor.app || echo "::warning::code signature does not verify"
-          Redactor.app/Contents/MacOS/Redactor & pid=$!
+          open "$dmg"  # as a double-click would
+          vol=/Volumes/Redactor
+          for _ in $(seq 30); do [ -d "$vol/Redactor.app" ] && break; sleep 1; done
+          ls -la "$vol"
+          [ "$(readlink "$vol/Applications")" = /Applications ]
+          sleep 5
+          screencapture -x dmg.png || true
+          ditto "$vol/Redactor.app" /Applications/Redactor.app
+          hdiutil detach "$vol" -force
+          app=/Applications/Redactor.app
+          codesign --verify --deep --strict --verbose "$app"
+          defaults read "$app/Contents/Info" CFBundleShortVersionString
+          # A non-admin user cannot write to /Applications; nor should the app need to.
+          chmod -R a-w "$app"
+          open "$app"
           sleep 15
-          kill -0 $pid || { echo "::error::Redactor exited on launch"; exit 1; }
+          screencapture -x app.png || true
+          pgrep -f "$app/Contents/MacOS/Redactor" || { echo "::error::Redactor exited on launch"; exit 1; }
+          pkill -f "$app/Contents/MacOS/Redactor"
           echo "Launch: still running after 15s"
-          kill $pid
           # Same environment as a Finder launch: no Homebrew, minimal PATH.
           ! PATH=/usr/bin:/bin command -v tesseract
-          env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin \
-            Redactor.app/Contents/MacOS/Redactor --cli scans -o scans_out | tee log.txt
+          run() { env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin "$app/Contents/MacOS/Redactor" --cli "$@"; }
+          time run --version
+          run scans -o scans_out | tee log.txt
           test "$(grep -c 'ssn×1' log.txt)" = 3 || { echo "::error::scan not redacted"; exit 1; }
           echo "Bundled OCR: photo, scanned PDF and mixed PDF redacted"
+          codesign --verify --deep --strict "$app" && echo "Signature intact after use"
+          # TEMPORARY: layout check
+          for f in dmg app; do sips -Z 1100 -s format jpeg -s formatOptions 45 $f.png --out $f.jpg >/dev/null; echo "IMG-$f $(base64 -i $f.jpg | tr -d '\n')"; done
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:

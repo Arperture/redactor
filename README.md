@@ -79,6 +79,16 @@ because they're inherently noisier than structured IDs. Two modes:
 
 ---
 
+## Install on a Mac
+
+1. Download `Redactor-macOS-arm64.dmg` from the
+   [latest release](https://github.com/Arperture/redactor/releases/latest) (Macs with
+   an M1 chip or newer) and double-click it.
+2. Drag **Redactor** onto **Applications**, then open it from there.
+3. The app is not signed with Apple yet, so macOS blocks it the first time. Click
+   **Done**, then open **System Settings → Privacy & Security** and click
+   **Open Anyway**.
+
 ## Run it
 
 ### Option A — build the desktop app (the user needs no Python)
