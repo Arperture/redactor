@@ -56,11 +56,24 @@ jobs:
           pip install -e ".[build,ocr]"
       - name: Build standalone executable
         run: python build.py
+      # Archive per platform: release assets share one flat namespace (Linux and
+      # macOS both build "Redactor"), a .app is a directory, and
+      # upload-artifact drops the executable bit on loose files.
+      - name: Archive executable
+        shell: bash
+        run: |
+          mkdir release
+          case "$RUNNER_OS" in
+            Linux)   tar -C dist -czf release/Redactor-Linux.tar.gz Redactor ;;
+            macOS)   ditto -c -k --keepParent dist/Redactor.app "release/Redactor-macOS-$(uname -m).zip" ;;
+            Windows) (cd dist && 7z a ../release/Redactor-Windows.zip Redactor.exe) ;;
+          esac
+          ls -l release
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
           name: Redactor-${{ runner.os }}
-          path: dist/*
+          path: release/*
           if-no-files-found: error
 
   release:
@@ -78,5 +91,8 @@ jobs:
       - name: Publish release with executables
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**/*
-          fail_on_unmatched_files: false
+          files: |
+            artifacts/Redactor-Linux/*
+            artifacts/Redactor-Windows/*
+            artifacts/Redactor-macOS/*
+          fail_on_unmatched_files: true
