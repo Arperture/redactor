@@ -54,6 +54,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[build,ocr]"
+      - name: Bundle Tesseract (macOS)
+        if: runner.os == 'macOS'
+        run: python packaging/vendor_tesseract.py
       - name: Build standalone executable
         run: python build.py
       # Archive per platform: release assets share one flat namespace (Linux and
@@ -69,6 +72,9 @@ jobs:
             Windows) (cd dist && 7z a ../release/Redactor-Windows.zip Redactor.exe) ;;
           esac
           ls -l release
+      - name: Create scan fixtures
+        if: runner.os == 'macOS'
+        run: python packaging/make_scan_fixtures.py "$RUNNER_TEMP/scans"
       # Prove the download opens and starts, not just that it was written.
       - name: Verify macOS archive
         if: runner.os == 'macOS'
@@ -90,6 +96,12 @@ jobs:
           kill -0 $pid || { echo "::error::Redactor exited on launch"; exit 1; }
           echo "Launch: still running after 15s"
           kill $pid
+          # Same environment as a Finder launch: no Homebrew, minimal PATH.
+          ! PATH=/usr/bin:/bin command -v tesseract
+          env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin \
+            Redactor.app/Contents/MacOS/Redactor --cli scans -o scans_out | tee log.txt
+          test "$(grep -c 'ssn×1' log.txt)" = 3 || { echo "::error::scan not redacted"; exit 1; }
+          echo "Bundled OCR: photo, scanned PDF and mixed PDF redacted"
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:

@@ -48,6 +48,13 @@ a = Analysis(
     noarchive=False,
 )
 
+# Ship Tesseract when packaging/vendor_tesseract.py has prepared it.  Added after
+# Analysis so PyInstaller leaves its libraries alone: they would otherwise clash
+# with the same-named ones used by Python and Pillow.
+_tesseract = os.path.join(PROJECT_ROOT, "vendor", "tesseract")
+if os.path.isdir(_tesseract):
+    a.datas += Tree(_tesseract, prefix="tesseract")  # noqa: F821
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(

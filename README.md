@@ -119,7 +119,8 @@ Exit status is non-zero if any file failed, so it's script-friendly.
 
 ## Images & scanned PDFs (optional OCR)
 
-Redacting text inside images or scanned PDFs needs OCR. Install
+The packaged macOS app includes Tesseract, so scans work out of the box. Elsewhere,
+redacting text inside images or scanned PDFs needs OCR. Install
 [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) and the
 Python binding:
 
@@ -132,7 +133,7 @@ pip install -e .[ocr]
 ```
 
 Without OCR, text PDFs / Word / text files still redact perfectly; image-only pages
-are reported as **not redacted** (never silently passed through). The `--ocr` option
+are reported as errors and **no copy is saved**, so nothing unread is ever labelled redacted. The `--ocr` option
 controls this: `auto` (default, OCR only image-only pages), `always` (OCR every
 page — safest for hidden image text, but rasterizes the output), or `never`.
 

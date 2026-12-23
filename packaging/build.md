@@ -27,7 +27,9 @@ python build.py
 ## Including OCR in the build
 
 OCR (for images and scanned PDFs) relies on the external **Tesseract** engine,
-which is a separate native program — it is *not* bundled by PyInstaller.
+which is a separate native program. On macOS, run
+`python packaging/vendor_tesseract.py` before `build.py` to include it in the app;
+on Windows and Linux it is *not* bundled.
 
 - If you want the built app to support image/scan redaction, install the OCR extra
   before building so the `pytesseract` binding is included:
@@ -35,9 +37,8 @@ which is a separate native program — it is *not* bundled by PyInstaller.
   pip install -e .[build,ocr]
   python build.py
   ```
-- Each end user (or your installer) must also have the Tesseract engine installed
-  and on `PATH`. Without it, the app still runs and redacts text-based files; it
-  just reports image-only pages as *not redacted*.
+- If it isn't bundled, each end user must install Tesseract. Without it, the app
+  still redacts text-based files, and refuses to save copies of scans or images.
 
 ## Platform notes
 

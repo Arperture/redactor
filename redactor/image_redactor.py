@@ -105,7 +105,10 @@ def redact_pil_image(image, config: RedactionConfig):
     opts = config.detector_options()
     custom = config.custom_detectors()
 
-    for line_text, words in image_to_lines(image, lang=config.ocr_lang):
+    lines = image_to_lines(image, lang=config.ocr_lang)
+    if not lines:
+        warnings.append("no readable text found; check this one by eye")
+    for line_text, words in lines:
         matches = find_matches(line_text, config.categories, opts, custom)
         if not matches:
             continue
@@ -121,12 +124,20 @@ def redact_pil_image(image, config: RedactionConfig):
 
 
 def redact_image_file(source: Path, output: Path, config: RedactionConfig) -> FileReport:
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     report = FileReport(source=source, output=output, kind="image")
+    # Never write a "_redacted" copy of something we could not read.
+    if config.ocr_mode == "never" or not ocr_available():
+        reason = "OCR is turned off" if config.ocr_mode == "never" else ocr_reason_unavailable()
+        report.output = None
+        report.error = f"image could not be checked ({reason}); no copy was saved"
+        return report
     try:
         image = Image.open(source)
         image.load()
+        # Phone photos are stored sideways plus a rotation tag; OCR needs upright.
+        image = ImageOps.exif_transpose(image)
     except Exception as exc:  # noqa: BLE001 - Pillow raises many types
         report.error = f"could not open image: {exc}"
         return report

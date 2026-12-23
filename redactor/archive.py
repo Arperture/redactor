@@ -88,6 +88,7 @@ def redact_archive(source: Path, output: Path, config: RedactionConfig) -> FileR
                 for w in fr.warnings:
                     report.warnings.append(f"{name}: {w}")
                 if fr.error:
+                    report.warnings.append(f"{name}: NOT included, {fr.error}")
                     manifest.append(f"ERROR ({fr.error}): {name}")
                     continue
 

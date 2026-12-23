@@ -7,8 +7,9 @@ redacted output therefore has no extractable SSN/card/account text left behind.
 
 Scanned (image-only) pages are handled via OCR when available: the page is
 rasterised, redacted as an image, and rebuilt from the redacted raster so no
-original pixels survive.  When OCR is unavailable such pages are reported as
-*not redacted* rather than silently passed through.
+original pixels survive.  When such a page cannot be read the whole file is
+reported as an error and no output is written.  Images on pages that also have
+text are OCRed too, and matches inside them are blanked in place.
 """
 
 from __future__ import annotations
@@ -73,6 +74,7 @@ def _redact_text_page(pymupdf, page, config: RedactionConfig, report: FileReport
     fill = _color_float(config.box_color)
     found = 0
     added = False
+    covered = []
 
     for line_text, boxes in _iter_lines(page):
         matches = find_matches(line_text, config.categories, opts, custom)
@@ -86,15 +88,61 @@ def _redact_text_page(pymupdf, page, config: RedactionConfig, report: FileReport
             # A hair of padding to fully cover glyph ink.
             rect += (-0.5, -0.5, 0.5, 0.5)
             page.add_redact_annot(rect, fill=fill)
+            covered.append(rect)
             added = True
         for m in matches:
             if m.redact_end > m.redact_start:
                 report.add(m.category)
                 found += 1
 
+    for rect, categories in _image_matches(pymupdf, page, config, report):
+        page.add_redact_annot(rect, fill=fill)
+        added = True
+        # Searchable scans carry the same text twice; count it once.
+        if not any((rect & c).get_area() > 0.5 * rect.get_area() for c in covered):
+            for category in categories:
+                report.add(category)
+                found += 1
+
     if added:
         images_mode = getattr(pymupdf, "PDF_REDACT_IMAGE_PIXELS", 2)
         page.apply_redactions(images=images_mode)
+    return found
+
+
+def _image_matches(pymupdf, page, config: RedactionConfig, report: FileReport):
+    """OCR a page's images; return ``(rect, categories)`` for each match in them."""
+    from PIL import Image
+
+    from .image_redactor import _rects_for_span, _word_positions
+    from .ocr import image_to_lines
+
+    areas = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
+    areas = [a for a in areas if a.width >= 36 and a.height >= 8]  # skip icons/rules
+    if not areas:
+        return []
+    if config.ocr_mode == "never" or not ocr_available():
+        reason = "OCR is turned off" if config.ocr_mode == "never" else ocr_reason_unavailable()
+        report.warnings.append(
+            f"page {page.number + 1}: contains image(s) that were NOT checked ({reason})"
+        )
+        return []
+
+    zoom = _OCR_DPI / 72.0
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+    image = Image.open(io.BytesIO(pix.tobytes("png")))
+    opts, custom = config.detector_options(), config.custom_detectors()
+    found = []
+    for line_text, words in image_to_lines(image, lang=config.ocr_lang):
+        matches = find_matches(line_text, config.categories, opts, custom)
+        positions = _word_positions(line_text, words)
+        for s, e in merge_redaction_spans(matches):
+            categories = [m.category for m in matches if m.redact_start < e and m.redact_end > s]
+            for box in _rects_for_span(words, positions, s, e):
+                rect = pymupdf.Rect(box) / zoom * page.derotation_matrix
+                if any(rect.intersects(a) for a in areas):
+                    found.append((rect, categories))
+                    categories = []  # count a match once even if it spans words
     return found
 
 
@@ -115,7 +163,7 @@ def _redacted_image_stream(pymupdf, page, config: RedactionConfig, report: FileR
     report.counts_by_category.update(counts)
     report.redaction_count += sum(counts.values())
     for w in warnings:
-        report.warnings.append(w)
+        report.warnings.append(f"page {page.number + 1}: {w}")
     buf = io.BytesIO()
     redacted.save(buf, format="PNG")
     return buf.getvalue()
@@ -136,6 +184,21 @@ def redact_pdf(source: Path, output: Path, config: RedactionConfig) -> FileRepor
         doc.close()
         return report
 
+    if config.ocr_mode == "never" or not ocr_available():
+        unreadable = [
+            str(p.number + 1) for p in doc
+            if _page_is_scanned(p) and (p.get_image_info() or p.get_drawings())
+        ]
+        if unreadable:
+            reason = "OCR is turned off" if config.ocr_mode == "never" else ocr_reason_unavailable()
+            report.output = None
+            report.error = (
+                f"scanned page(s) {', '.join(unreadable)} could not be checked "
+                f"({reason}); no copy was saved"
+            )
+            doc.close()
+            return report
+
     out = pymupdf.open()
     try:
         for index in range(doc.page_count):
@@ -149,11 +212,6 @@ def redact_pdf(source: Path, output: Path, config: RedactionConfig) -> FileRepor
                 new_page = out.new_page(width=page.rect.width, height=page.rect.height)
                 new_page.insert_image(new_page.rect, stream=stream)
             else:
-                if scanned and config.ocr_mode != "never":
-                    report.warnings.append(
-                        f"page {index + 1}: appears scanned but "
-                        f"{ocr_reason_unavailable()}; not redacted"
-                    )
                 _redact_text_page(pymupdf, page, config, report)
                 out.insert_pdf(doc, from_page=index, to_page=index)
 
