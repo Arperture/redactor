@@ -53,6 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="redact the full value instead of keeping the last 4 digits")
     g.add_argument("--aggressive-accounts", action="store_true",
                    help="flag long digit runs as account numbers without a nearby keyword")
+    g.add_argument("--no-nlp", dest="use_nlp", action="store_false",
+                   help="for the 'name' category, skip spaCy NER and use regex heuristics only")
 
     s = p.add_argument_group("style")
     s.add_argument("--mode", choices=["box", "blur"], default="box",
@@ -91,6 +93,7 @@ def config_from_args(args) -> RedactionConfig:
         categories=_resolve_categories(args),
         keep_last4=args.keep_last4,
         aggressive_accounts=args.aggressive_accounts,
+        use_nlp=args.use_nlp,
         mode=args.mode,
         box_color=tuple(args.color),
         pixelate_blocks=args.blocks,
@@ -112,6 +115,11 @@ def main(argv: list[str] | None = None) -> int:
             spec = REGISTRY[name]
             mark = "✓" if spec.default_on else " "
             print(f"  [{mark}] {name:15s} {spec.description}")
+        from .nlp import spacy_available, spacy_reason_unavailable
+        if spacy_available():
+            print("\nName NER: spaCy model available (full name detection enabled).")
+        else:
+            print(f"\nName NER: regex-only ({spacy_reason_unavailable()}).")
         return 0
 
     if not args.inputs:

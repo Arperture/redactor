@@ -101,3 +101,61 @@ def test_custom_pattern():
     cfg = RedactionConfig(custom_patterns=[CustomPattern("member", r"M-\d{6}")])
     matches = find_matches("Member M-123456 here", extra_detectors=cfg.custom_detectors())
     assert [m for m in matches if m.category == "member"]
+
+
+# --- names & addresses (opt-in) -------------------------------------------
+
+# Deterministic regex-only options (ignore spaCy even if it happens to be
+# installed, so these assertions hold in any environment).
+_NO_NLP = DetectorOptions(use_nlp=False)
+
+
+def test_name_and_address_are_opt_in():
+    from redactor.detectors import default_categories
+
+    assert "name" not in default_categories()
+    assert "address" not in default_categories()
+    # With the default category set, a labelled name/address is left alone.
+    text = "Account holder: Jordan Miller, 123 Main Street"
+    cats = {m.category for m in find_matches(text)}
+    assert "name" not in cats and "address" not in cats
+
+
+def test_name_detection_titled_and_labelled():
+    cases = {
+        "Dear Sarah O'Brien, welcome.": "Sarah O'Brien",
+        "Please call Dr. Michael Chen today.": "Dr. Michael Chen",
+        "Account holder: Jordan A. Miller": "Jordan A. Miller",
+        "Patient: Robert McDonald III": "Robert McDonald III",
+    }
+    for text, expected in cases.items():
+        names = [m.text for m in find_matches(text, categories=["name"], opts=_NO_NLP)]
+        assert expected in names, (text, names)
+
+
+def test_address_detection():
+    street = [m.text for m in find_matches("Mail it to 123 North Main Street, Apt 4.",
+                                           categories=["address"], opts=_NO_NLP)]
+    assert any("123 North Main Street" in t for t in street)
+
+    csz = [m.text for m in find_matches("Springfield, IL 62704",
+                                        categories=["address"], opts=_NO_NLP)]
+    assert any("Springfield, IL 62704" in t for t in csz)
+
+    pobox = [m.text for m in find_matches("Send to P.O. Box 1234 before Friday",
+                                          categories=["address"], opts=_NO_NLP)]
+    assert any("Box 1234" in t for t in pobox)
+
+
+def test_address_no_false_positive_in_prose():
+    # Lowercase prose that merely contains a number + a word shouldn't match.
+    assert not find_matches("We drove 5 miles to work today.",
+                            categories=["address"], opts=_NO_NLP)
+
+
+def test_name_full_value_redacted():
+    text = "Signed, Mary-Jane Watson"
+    m = [m for m in find_matches(text, categories=["name"], opts=_NO_NLP)][0]
+    # Names are redacted in full (no keep-last-4 semantics).
+    assert m.redact_start == m.start and m.redact_end == m.end
+    assert text[m.start:m.end] == "Mary-Jane Watson"

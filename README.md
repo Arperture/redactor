@@ -45,11 +45,32 @@ full value.
 | Email addresses | ✅ | |
 | Phone numbers | ✅ | North-American formats |
 | IP addresses | ⬜ | off by default (noisy) |
+| Mailing addresses | ⬜ | street lines, "City, ST ZIP", PO boxes |
+| Person names | ⬜ | titled/labelled names; full NER with the optional `nlp` extra |
 | **Custom pattern** | — | add your own regex for anything else |
 
 Detection is tuned for **precision** (few false positives): a bare 9-digit number
 with no separators or context is *not* flagged as an SSN, for example. Turn on
 "aggressive account detection" if you'd rather over-redact.
+
+### Names & addresses
+
+Names and addresses are **opt-in** (tick them in the app, or `--types name,address`)
+because they're inherently noisier than structured IDs. Two modes:
+
+- **Regex only** (default, no extra install) — catches **addresses** well, and names
+  that are titled ("Dr. Chen") or labelled ("Account holder: …", "Dear …").
+- **Full NER** — install the optional model to also catch *arbitrary* names anywhere:
+
+  ```bash
+  pip install -e ".[nlp]"
+  python -m spacy download en_core_web_sm
+  ```
+
+  NER maximises recall and therefore **errs toward over-redaction** — it may black out
+  the occasional title-case heading. Pass `--no-nlp` (CLI) to stay regex-only if you'd
+  rather trade recall for precision. `redactor --list-types` shows whether the NER model
+  is active.
 
 ## Supported files
 

@@ -61,6 +61,10 @@ class DetectorOptions:
     # without a nearby "account"/"acct" keyword.  Higher recall, more false
     # positives.
     aggressive_accounts: bool = False
+    # When True, the name detector also uses spaCy NER (if installed) to catch
+    # arbitrary person names, not just labelled/titled ones.  Falls back to the
+    # regex heuristics silently when spaCy or its model is unavailable.
+    use_nlp: bool = True
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +285,111 @@ def _has_keyword(
 
 
 # ---------------------------------------------------------------------------
+# Names and mailing addresses
+#
+# Unlike the structured identifiers above, names and addresses have no rigid
+# format, so detection is best-effort:
+#   * Addresses have enough structure for reasonably precise regexes
+#     (street lines, "City, ST ZIP" lines, PO boxes).
+#   * Names are caught from titles (Dr./Mr./...) and from labels that are
+#     normally followed by a name ("Account holder:", "Dear ...").  When the
+#     optional spaCy NER model is installed, it additionally flags arbitrary
+#     person names anywhere in the text.
+# Both categories are opt-in (default_on=False) because they are noisier than
+# the structured detectors.
+# ---------------------------------------------------------------------------
+
+def _dedupe_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sort (start, end) spans and merge overlapping/touching ones."""
+    out: list[tuple[int, int]] = []
+    for s, e in sorted(spans):
+        if out and s <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], e))
+        else:
+            out.append((s, e))
+    return out
+
+
+# Street address, e.g. "123 North Main St, Apt 4".  Street-name words must be
+# capitalised (keeps it from matching prose like "5 reasons to drive").
+_STREET_RE = re.compile(
+    r"\b\d{1,6}(?:[-/]\d{1,6})?\s+"
+    r"(?:[A-Z][A-Za-z0-9.'-]*\s+){1,4}"
+    r"(?i:street|st|avenue|ave|boulevard|blvd|road|rd|lane|ln|drive|dr|court|ct|"
+    r"place|pl|terrace|ter|circle|cir|highway|hwy|parkway|pkwy|square|sq|"
+    r"trail|trl|loop|pike|row|run|plaza|crossing|xing|way)\b\.?"
+    r"(?:,?\s+(?i:apt|apartment|suite|ste|unit|bldg|building|fl|floor|rm|room|no|#)"
+    r"\.?\s*#?\s*\w+)?"
+)
+
+# "City, ST 12345" or "City, ST 12345-6789".
+_CITY_STATE_ZIP_RE = re.compile(
+    r"\b([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,3}),?\s+"
+    r"(A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|"
+    r"O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\s+"
+    r"\d{5}(?:-\d{4})?\b"
+)
+
+# PO Box lines.
+_PO_BOX_RE = re.compile(r"\bP\.?\s?O\.?\s?Box\s+\d+\b", re.IGNORECASE)
+
+
+def detect_address(text: str, opts: DetectorOptions) -> Iterator[Match]:
+    spans: list[tuple[int, int]] = []
+    for rx in (_STREET_RE, _CITY_STATE_ZIP_RE, _PO_BOX_RE):
+        for m in rx.finditer(text):
+            spans.append((m.start(), m.end()))
+    for s, e in _dedupe_spans(spans):
+        yield Match("address", s, e, text[s:e], s, e)
+
+
+_TITLE = r"(?:Mr|Mrs|Ms|Mx|Dr|Prof|Rev|Sir|Hon|Fr|Sgt|Capt|Lt|Col|Gen)\.?"
+# A single name word: starts capitalised, may contain internal apostrophes,
+# hyphens and caps (O'Brien, McDonald, Smith-Jones), ends in a lowercase letter
+# (so it won't swallow all-caps acronyms).
+_NAME_TOKEN = r"[A-Z][A-Za-z'’\-]*[a-z]"
+_INITIAL = r"[A-Z]\."
+_SUFFIX = r"(?:Jr|Sr|III|IV|II|PhD|MD|Esq)\.?"
+_NAME_CORE = (
+    rf"(?:{_TITLE}\s+)?{_NAME_TOKEN}"
+    rf"(?:\s+(?:{_INITIAL}|{_NAME_TOKEN})){{0,3}}"
+    rf"(?:,?\s+{_SUFFIX})?"
+)
+
+# A title followed by a name, anywhere, e.g. "Dr. Sarah O'Brien".
+_TITLED_NAME_RE = re.compile(
+    rf"\b{_TITLE}\s+{_NAME_TOKEN}(?:\s+(?:{_INITIAL}|{_NAME_TOKEN})){{0,2}}"
+)
+
+# A label that is normally followed by a person's name; only the name (group 1)
+# is redacted, not the label itself.
+_NAME_LABEL_RE = re.compile(
+    r"(?i:account holder|cardholder|holder|customer|client|patient|member name|"
+    r"member|insured|beneficiary|applicant|employee|recipient|full name|name|"
+    r"attn|attention|dear|bill to|ship to|sold to|signed|sincerely|regards)"
+    rf"\s*[:,]?\s+({_NAME_CORE})"
+)
+
+
+def detect_name(text: str, opts: DetectorOptions) -> Iterator[Match]:
+    spans: list[tuple[int, int]] = []
+    for m in _TITLED_NAME_RE.finditer(text):
+        spans.append((m.start(), m.end()))
+    for m in _NAME_LABEL_RE.finditer(text):
+        spans.append((m.start(1), m.end(1)))
+    if opts.use_nlp:
+        try:
+            from .nlp import spacy_person_spans
+
+            spans.extend(spacy_person_spans(text))
+        except Exception:
+            # spaCy missing / model absent / any NER failure -> regex only.
+            pass
+    for s, e in _dedupe_spans(spans):
+        yield Match("name", s, e, text[s:e], s, e)
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -316,6 +425,10 @@ _register("phone", "Phone numbers", detect_phone, True,
           "North-American style phone numbers")
 _register("ip_address", "IP addresses", detect_ip_address, False,
           "IPv4 addresses (off by default; noisy)")
+_register("address", "Mailing addresses", detect_address, False,
+          "Street lines, 'City, ST ZIP', PO boxes (off by default)")
+_register("name", "Person names", detect_name, False,
+          "Titled/labelled names; full NER with the optional 'nlp' extra (off by default)")
 
 
 def default_categories() -> list[str]:

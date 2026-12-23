@@ -29,6 +29,10 @@ dependencies = [
 [project.optional-dependencies]
 # OCR for images and scanned PDFs (also needs the Tesseract binary installed).
 ocr = ["pytesseract>=0.3.10"]
+# Full person-name detection via spaCy NER (also needs the model:
+# `python -m spacy download en_core_web_sm`).  Names/addresses work without
+# this via regex heuristics; this raises recall on arbitrary names.
+nlp = ["spacy>=3.7"]
 # Optional drag-and-drop support in the GUI.
 dnd = ["tkinterdnd2>=0.3"]
 # Tooling to build a standalone desktop executable.

@@ -50,6 +50,25 @@ def test_text_file_roundtrip(tmp_path: Path):
     assert report.redaction_count >= 4
 
 
+def test_text_name_and_address_redaction_opt_in():
+    """With name/address enabled, those values are removed; names/addresses are
+    left untouched under the default category set."""
+    doc = "Dear Jordan Miller,\nYour package ships to 123 Main Street, Dallas, TX 75201."
+
+    # Default categories: name/address are opt-in, so they survive.
+    default_out, _m, _s = redact_text(doc, RedactionConfig())
+    assert "Jordan Miller" in default_out
+    assert "123 Main Street" in default_out
+
+    # Opt in explicitly (regex-only so the test is deterministic without spaCy).
+    cfg = RedactionConfig(categories=["name", "address"], use_nlp=False)
+    out, _m, _s = redact_text(doc, cfg)
+    assert "Jordan Miller" not in out
+    assert "123 Main Street" not in out
+    assert "75201" not in out
+    assert out.startswith("Dear ")  # surrounding text preserved
+
+
 # --- PDF ------------------------------------------------------------------
 
 def test_pdf_true_redaction(tmp_path: Path):

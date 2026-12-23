@@ -35,6 +35,11 @@ class RedactionConfig:
     keep_last4: bool = True
     aggressive_accounts: bool = False
 
+    # Use the optional spaCy NER model (when installed) to catch arbitrary
+    # person names, on top of the always-on regex heuristics.  Only matters
+    # when the "name" category is enabled.
+    use_nlp: bool = True
+
     # Visual style.  "box" = solid fill (recommended, irreversible).  "blur" =
     # pixelate + blur, only meaningful for image content.
     mode: RedactMode = "box"
@@ -59,6 +64,7 @@ class RedactionConfig:
         return DetectorOptions(
             keep_last4=self.keep_last4,
             aggressive_accounts=self.aggressive_accounts,
+            use_nlp=self.use_nlp,
         )
 
     def custom_detectors(self) -> list[Detector]:
