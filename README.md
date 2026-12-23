@@ -1,2 +1,185 @@
-# redactor
-Redacts PI on docs
+# Redactor
+
+**A desktop app that redacts personal information from documents — 100% offline.**
+
+Drop in PDFs, images, Word documents, text files, or a whole `.zip`, and Redactor
+blacks out (or blurs) Social Security numbers, credit/debit card numbers, bank
+account and routing numbers, IBANs, emails, and phone numbers — **so you can share
+or upload a document without leaking the sensitive parts.**
+
+Nothing is sent anywhere. All detection and redaction happens locally on your
+computer; the app makes no network calls.
+
+![Redactor window](packaging/screenshot.png)
+
+---
+
+## Why this is *real* redaction
+
+Drawing a black rectangle over text in a PDF viewer does **not** remove the text —
+anyone can copy it out or extract it from the file. Redactor removes the underlying
+data:
+
+- **PDFs** use true redaction annotations that delete the underlying characters
+  (and blank overlapping image pixels), so the redacted text is *gone*, not hidden.
+- **Word / text files** have the sensitive characters physically replaced with
+  block glyphs (`█`).
+- **Images / scans** have the pixels painted over (or pixelated + blurred).
+
+There's an automated test that redacts a document and then re-extracts its text to
+prove the SSN/account/card values are no longer present.
+
+By default the **last four digits** of SSNs and card/account numbers are kept
+visible (handy for identifying a statement) — you can turn that off to redact the
+full value.
+
+## What it detects
+
+| Category | On by default | Notes |
+|---|---|---|
+| Social Security numbers | ✅ | `NNN-NN-NNNN`; invalid ranges filtered out |
+| Credit / debit cards | ✅ | 13–19 digits, validated with the Luhn checksum |
+| Bank routing numbers | ✅ | 9-digit ABA, checksum-validated, keyword-anchored |
+| IBAN account numbers | ✅ | international bank account numbers |
+| Account numbers | ✅ | digit runs near an "account"/"acct" label |
+| Email addresses | ✅ | |
+| Phone numbers | ✅ | North-American formats |
+| IP addresses | ⬜ | off by default (noisy) |
+| Mailing addresses | ⬜ | street lines, "City, ST ZIP", PO boxes |
+| Person names | ⬜ | titled/labelled names; full NER with the optional `nlp` extra |
+| **Custom pattern** | — | add your own regex for anything else |
+
+Detection is tuned for **precision** (few false positives): a bare 9-digit number
+with no separators or context is *not* flagged as an SSN, for example. Turn on
+"aggressive account detection" if you'd rather over-redact.
+
+### Names & addresses
+
+Names and addresses are **opt-in** (tick them in the app, or `--types name,address`)
+because they're inherently noisier than structured IDs. Two modes:
+
+- **Regex only** (default, no extra install) — catches **addresses** well, and names
+  that are titled ("Dr. Chen") or labelled ("Account holder: …", "Dear …").
+- **Full NER** — install the optional model to also catch *arbitrary* names anywhere:
+
+  ```bash
+  pip install -e ".[nlp]"
+  python -m spacy download en_core_web_sm
+  ```
+
+  NER maximises recall and therefore **errs toward over-redaction** — it may black out
+  the occasional title-case heading. Pass `--no-nlp` (CLI) to stay regex-only if you'd
+  rather trade recall for precision. `redactor --list-types` shows whether the NER model
+  is active.
+
+## Supported files
+
+`.pdf` · `.docx` · `.txt` `.csv` `.md` `.json` `.log` · `.png` `.jpg` `.tiff`
+`.bmp` `.gif` `.webp` · `.zip` (processed recursively)
+
+---
+
+## Run it
+
+### Option A — build the desktop app (the user needs no Python)
+
+Build a standalone executable with [PyInstaller](https://pyinstaller.org):
+
+```bash
+pip install -e .[build]
+python build.py            # or: pyinstaller packaging/redactor.spec
+```
+
+The app appears in `dist/` — `Redactor.exe` (Windows), `Redactor.app` (macOS), or a
+`Redactor` binary (Linux). PyInstaller is **not** a cross-compiler: build on the OS
+you want to ship for. See [`packaging/build.md`](packaging/build.md) for details.
+
+### Option B — run from Python
+
+```bash
+pip install -e .          # installs the core dependencies
+redactor-gui              # launch the desktop GUI
+```
+
+### Option C — command line
+
+```bash
+redactor statement.pdf                       # writes statement_redacted.pdf beside it
+redactor ./inbox -o ./clean                  # redact a whole folder
+redactor archive.zip --types ssn,credit_card # only these categories
+redactor scan.png --mode blur                # pixelate/blur instead of black boxes
+redactor doc.pdf --no-keep-last4             # hide the last 4 digits too
+redactor notes.txt --pattern "case_id=CASE-\d{5}"   # add a custom pattern
+redactor --list-types                        # show all categories
+```
+
+Exit status is non-zero if any file failed, so it's script-friendly.
+
+---
+
+## Images & scanned PDFs (optional OCR)
+
+The packaged macOS app includes Tesseract, so scans work out of the box. Elsewhere,
+redacting text inside images or scanned PDFs needs OCR. Install
+[Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) and the
+Python binding:
+
+```bash
+pip install -e .[ocr]
+# then install the Tesseract engine:
+#   macOS:          brew install tesseract
+#   Debian/Ubuntu:  sudo apt install tesseract-ocr
+#   Windows:        https://github.com/UB-Mannheim/tesseract/wiki
+```
+
+Without OCR, text PDFs / Word / text files still redact perfectly; image-only pages
+are reported as errors and **no copy is saved**, so nothing unread is ever labelled redacted. The `--ocr` option
+controls this: `auto` (default, OCR only image-only pages), `always` (OCR every
+page — safest for hidden image text, but rasterizes the output), or `never`.
+
+## Options at a glance
+
+| GUI control / CLI flag | What it does |
+|---|---|
+| Category checkboxes / `--types`, `--all-types` | choose what to redact |
+| Black box vs Blur / `--mode box\|blur` | solid fill (irreversible) or pixelate+blur |
+| Keep last 4 digits / `--no-keep-last4` | keep or hide the trailing 4 digits |
+| Aggressive accounts / `--aggressive-accounts` | flag long digit runs without a keyword |
+| Strip metadata / `--no-strip-metadata` | remove author/title/etc. from outputs |
+| Custom pattern / `--pattern NAME=REGEX` | redact anything matching your regex |
+| Output folder / `-o` | where to write (default: beside each input) |
+
+## Responsible use
+
+Automated detection is a strong first pass, **not a guarantee**. Always eyeball the
+output before sharing anything truly sensitive — unusual formatting, handwriting, or
+data types the tool doesn't know about can slip through. Prefer **black box** over
+blur for anything high-stakes (blur/pixelation can sometimes be partially reversed).
+
+## Development
+
+```bash
+pip install -e .[dev]
+pytest                    # runs the full suite (image tests skip without Tesseract)
+```
+
+Layout:
+
+```
+redactor/
+  detectors.py      # PI pattern detection (regex, Luhn/ABA checks, custom regex)
+  text_redactor.py  # plain text / .txt
+  pdf_redactor.py   # PDF — true text removal + scanned-page OCR
+  image_redactor.py # images — box or blur, OCR-driven
+  docx_redactor.py  # Word documents
+  archive.py        # .zip (recursive, zip-slip / zip-bomb guards)
+  pipeline.py       # format dispatch + batch/directory orchestration
+  config.py         # one settings object shared by GUI & CLI
+  cli.py            # command-line interface
+  gui.py            # Tkinter desktop GUI
+  ocr.py            # optional Tesseract wrapper
+```
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

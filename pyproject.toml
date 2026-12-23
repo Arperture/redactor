@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "redactor"
+version = "0.1.0"
+description = "Offline desktop app that redacts personal information (SSNs, account/card numbers, emails...) from documents before they leave your computer."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Arperture" }]
+keywords = ["redaction", "privacy", "pii", "pdf", "ocr", "desktop"]
+classifiers = [
+    "Environment :: X11 Applications",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+    "Topic :: Office/Business",
+]
+
+dependencies = [
+    "PyMuPDF>=1.24",
+    "Pillow>=9.5",
+    "python-docx>=1.1",
+]
+
+[project.optional-dependencies]
+# OCR for images and scanned PDFs (also needs the Tesseract binary installed).
+ocr = ["pytesseract>=0.3.10"]
+# Full person-name detection via spaCy NER (also needs the model:
+# `python -m spacy download en_core_web_sm`).  Names/addresses work without
+# this via regex heuristics; this raises recall on arbitrary names.
+nlp = ["spacy>=3.7"]
+# Optional drag-and-drop support in the GUI.
+dnd = ["tkinterdnd2>=0.3"]
+# Tooling to build a standalone desktop executable.
+build = ["pyinstaller>=6.0"]
+# Everything, for development.
+dev = ["pytest>=7", "pytesseract>=0.3.10", "pyinstaller>=6.0"]
+
+[project.scripts]
+redactor = "redactor.cli:main"
+
+[project.gui-scripts]
+redactor-gui = "redactor.gui:main"
+
+[tool.setuptools]
+packages = ["redactor"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,106 @@
+"""Format dispatch and batch orchestration.
+
+The pipeline decides which backend handles a given file, computes output paths,
+and walks directories / multiple inputs.  Everything runs locally and in-process
+— no data leaves the machine.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable, Iterable, Sequence
+
+from .config import RedactionConfig
+from .docx_redactor import redact_docx
+from .image_redactor import redact_image_file
+from .pdf_redactor import redact_pdf
+from .report import FileReport, RedactionReport
+from .text_redactor import redact_text_file
+
+ProgressCallback = Callable[[int, int, str], None]
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp"}
+TEXT_EXTS = {".txt", ".text", ".md", ".csv", ".tsv", ".log", ".json"}
+PDF_EXTS = {".pdf"}
+DOCX_EXTS = {".docx"}
+ARCHIVE_EXTS = {".zip"}
+
+SUPPORTED_EXTS = IMAGE_EXTS | TEXT_EXTS | PDF_EXTS | DOCX_EXTS | ARCHIVE_EXTS
+
+
+def is_supported(path: Path) -> bool:
+    return path.suffix.lower() in SUPPORTED_EXTS
+
+
+def output_name(source: Path, config: RedactionConfig) -> str:
+    return f"{source.stem}{config.suffix}{source.suffix}"
+
+
+def redact_file(source: Path, output: Path, config: RedactionConfig) -> FileReport:
+    """Dispatch a single file to the appropriate backend by extension."""
+    ext = source.suffix.lower()
+    if ext in PDF_EXTS:
+        return redact_pdf(source, output, config)
+    if ext in DOCX_EXTS:
+        return redact_docx(source, output, config)
+    if ext in IMAGE_EXTS:
+        return redact_image_file(source, output, config)
+    if ext in TEXT_EXTS:
+        return redact_text_file(source, output, config)
+    if ext in ARCHIVE_EXTS:
+        from .archive import redact_archive  # lazy to avoid import cycle
+
+        return redact_archive(source, output, config)
+    report = FileReport(source=source, output=None, kind="skipped")
+    report.warnings.append(f"unsupported file type '{ext}'; skipped")
+    return report
+
+
+def _resolve_output(source: Path, out_dir: Path | None, base_dir: Path | None,
+                    config: RedactionConfig) -> Path:
+    name = output_name(source, config)
+    if out_dir is None:
+        return source.with_name(name)
+    if base_dir is not None:
+        rel = source.relative_to(base_dir)
+        return (out_dir / rel).with_name(name)
+    return out_dir / name
+
+
+def _expand_inputs(inputs: Iterable[Path]) -> list[tuple[Path, Path | None]]:
+    """Expand files/dirs into ``(file, base_dir)`` work items."""
+    work: list[tuple[Path, Path | None]] = []
+    for item in inputs:
+        item = Path(item)
+        if item.is_dir():
+            for sub in sorted(item.rglob("*")):
+                if sub.is_file():
+                    work.append((sub, item))
+        elif item.is_file():
+            work.append((item, None))
+    return work
+
+
+def redact_inputs(
+    inputs: Sequence[Path],
+    out_dir: Path | None,
+    config: RedactionConfig,
+    progress: ProgressCallback | None = None,
+    skip_unsupported: bool = True,
+) -> RedactionReport:
+    """Redact any mix of files, directories and archives into *out_dir*."""
+    report = RedactionReport()
+    work = _expand_inputs(inputs)
+    total = len(work)
+    for i, (source, base_dir) in enumerate(work, start=1):
+        if progress:
+            progress(i, total, source.name)
+        if not is_supported(source):
+            if skip_unsupported:
+                fr = FileReport(source=source, output=None, kind="skipped")
+                fr.warnings.append(f"unsupported file type '{source.suffix}'; skipped")
+                report.add(fr)
+            continue
+        output = _resolve_output(source, out_dir, base_dir, config)
+        report.add(redact_file(source, output, config))
+    return report

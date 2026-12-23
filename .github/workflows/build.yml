@@ -1,0 +1,131 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+# Cancel superseded runs on the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system deps (Tk for GUI import, Tesseract for OCR tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk tesseract-ocr
+      - name: Install project (dev extras)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Run tests
+        run: pytest -q
+
+  package:
+    name: Package (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Tk (Linux only; Windows/macOS bundle it with Python)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk
+      - name: Install project + build tooling
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[build,ocr]"
+      - name: Bundle Tesseract (macOS)
+        if: runner.os == 'macOS'
+        run: python packaging/vendor_tesseract.py
+      - name: Build standalone executable
+        run: python build.py
+      # Archive per platform: release assets share one flat namespace (Linux and
+      # macOS both build "Redactor"), a .app is a directory, and
+      # upload-artifact drops the executable bit on loose files.
+      - name: Archive executable
+        shell: bash
+        run: |
+          mkdir release
+          case "$RUNNER_OS" in
+            Linux)   tar -C dist -czf release/Redactor-Linux.tar.gz Redactor ;;
+            macOS)   ditto -c -k --keepParent dist/Redactor.app "release/Redactor-macOS-$(uname -m).zip" ;;
+            Windows) (cd dist && 7z a ../release/Redactor-Windows.zip Redactor.exe) ;;
+          esac
+          ls -l release
+      - name: Create scan fixtures
+        if: runner.os == 'macOS'
+        run: python packaging/make_scan_fixtures.py "$RUNNER_TEMP/scans"
+      # Prove the download opens and starts, not just that it was written.
+      - name: Verify macOS archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          zip=$(ls release/*.zip)
+          file "$zip"
+          unzip -tq "$zip"
+          cp "$zip" "$RUNNER_TEMP/check.zip"
+          cd "$RUNNER_TEMP"
+          open -a "Archive Utility" check.zip
+          for _ in $(seq 20); do [ -x Redactor.app/Contents/MacOS/Redactor ] && break; sleep 1; done
+          if [ -d Redactor.app ]; then echo "Archive Utility: expanded"; else
+            echo "::warning::Archive Utility did not expand the zip"; ditto -x -k check.zip .; fi
+          sleep 3
+          codesign --verify --verbose Redactor.app || echo "::warning::code signature does not verify"
+          Redactor.app/Contents/MacOS/Redactor & pid=$!
+          sleep 15
+          kill -0 $pid || { echo "::error::Redactor exited on launch"; exit 1; }
+          echo "Launch: still running after 15s"
+          kill $pid
+          # Same environment as a Finder launch: no Homebrew, minimal PATH.
+          ! PATH=/usr/bin:/bin command -v tesseract
+          env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin \
+            Redactor.app/Contents/MacOS/Redactor --cli scans -o scans_out | tee log.txt
+          test "$(grep -c 'ssn×1' log.txt)" = 3 || { echo "::error::scan not redacted"; exit 1; }
+          echo "Bundled OCR: photo, scanned PDF and mixed PDF redacted"
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Redactor-${{ runner.os }}
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Attach executables to release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all built executables
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish release with executables
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/Redactor-Linux/*
+            artifacts/Redactor-Windows/*
+            artifacts/Redactor-macOS/*
+          fail_on_unmatched_files: true

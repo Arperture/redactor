@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# PyInstaller
+*.spec.bak
+
+# Test / scratch artifacts
+.pytest_cache/
+*_redacted.*
+/tmp_out/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Third-party binaries fetched at build time
+/vendor/
