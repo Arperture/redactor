@@ -52,7 +52,7 @@ full value.
 | Phone numbers | ✅ | North-American formats |
 | IP addresses | ⬜ | off by default (noisy) |
 | Mailing addresses | ⬜ | street lines, "City, ST ZIP", PO boxes |
-| Person names | ✅ | titled/labelled names and name columns; full NER with the optional `nlp` extra |
+| Person names | ✅ | statements, memos, labels and name columns |
 | **Custom pattern** | — | add your own regex for anything else |
 
 Detection is tuned for **precision** (few false positives): a bare 9-digit number
@@ -68,13 +68,19 @@ heading, or an unusual one, is only checked value by value.
 
 ### Names & addresses
 
-Names are on by default. Addresses are **opt-in** (tick them in the app) because they
-are noisier. Two modes:
+Names are on by default. Addresses are **opt-in** (tick them in the app).
 
-- **Regex only** (default, no extra install) — catches **addresses** well, and names
-  that are titled ("Dr. Chen"), labelled ("Account holder: …", "Dear …") or in a name
-  column. A name in the middle of a sentence or a transaction memo is missed.
-- **Full NER** — install the optional model to also catch *arbitrary* names anywhere:
+- **People** are recognised from name lists that ship with the app ("ZELLE PAYMENT TO MARIA
+  LOPEZ"), from labels ("Account holder: …"), from titles ("Dr. Chen") and in name columns.
+- **Statement headings**: the person or business printed above a mailing address.
+- **Repeats**: a full name found once in a document is hidden everywhere in it.
+- **Always hide**: type a client's business name, or any name that gets missed, in the app
+  (or use `--hide "Blue Heron"`).
+
+A first or last name on its own is missed, and so are unusual names without a label. A
+company named after a person may be hidden by mistake.
+
+**Full NER** — developers can add a language model to catch more names in sentences:
 
   ```bash
   pip install -e ".[nlp]"
@@ -82,9 +88,8 @@ are noisier. Two modes:
   ```
 
   NER maximises recall and therefore **errs toward over-redaction** — it may black out
-  the occasional title-case heading. Pass `--no-nlp` (CLI) to stay regex-only if you'd
-  rather trade recall for precision. `redactor --list-types` shows whether the NER model
-  is active.
+  the occasional title-case heading. Pass `--no-nlp` (CLI) to leave it out.
+  `redactor --list-types` shows whether the NER model is active.
 
 ## Supported files
 

@@ -7,12 +7,14 @@ and walks directories / multiple inputs.  Everything runs locally and in-process
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 from .config import RedactionConfig
 from .docx_redactor import redact_docx
 from .image_redactor import redact_image_file
+from .names import NameIndex
 from .pdf_redactor import redact_pdf
 from .report import FileReport, RedactionReport
 from .text_redactor import redact_text_file
@@ -47,7 +49,24 @@ def output_name(source: Path, config: RedactionConfig) -> str:
 
 
 def redact_file(source: Path, output: Path, config: RedactionConfig) -> FileReport:
-    """Dispatch a single file to the appropriate backend by extension."""
+    """Redact a single file.
+
+    A name found anywhere (say, above the address) is hidden everywhere, so when
+    the first pass finds names a second one looks for repeats.
+    """
+    if "name" not in config.categories or source.suffix.lower() in ARCHIVE_EXTS:
+        return _redact_once(source, output, config)
+    config = replace(config, known_names=NameIndex())
+    report = _redact_once(source, output, config)
+    if report.ok and config.known_names.size:
+        report = _redact_once(source, output, config)
+        if not report.ok:  # don't leave the incomplete first pass behind
+            output.unlink(missing_ok=True)
+    return report
+
+
+def _redact_once(source: Path, output: Path, config: RedactionConfig) -> FileReport:
+    """Dispatch to the appropriate backend by extension."""
     ext = source.suffix.lower()
     if ext in PDF_EXTS:
         return redact_pdf(source, output, config)

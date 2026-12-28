@@ -108,6 +108,7 @@ jobs:
           test "$(grep -c 'ssn×1' log.txt)" = 3 || { echo "::error::scan not redacted"; exit 1; }
           echo "Bundled OCR: photo, scanned PDF and mixed PDF redacted"
           grep 'payroll.xlsx' log.txt | grep -q 'bank_account×1' || { echo "::error::workbook not redacted"; exit 1; }
+          grep 'statement.pdf' log.txt | grep -q 'name×2' || { echo "::error::statement names not redacted"; exit 1; }
           codesign --verify --deep --strict "$app" && echo "Signature intact after use"
       - name: Upload executable
         uses: actions/upload-artifact@v4

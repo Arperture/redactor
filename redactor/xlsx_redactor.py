@@ -116,9 +116,12 @@ def _redact_cells(ws, config: RedactionConfig, report: FileReport) -> set[str]:
     opts = config.detector_options()
     reader = TableReader(config.categories, opts)
     changed = set()
-    for row in ws.iter_rows():
-        texts = [_as_text(c) for c in row]
-        by_heading = {int(cell.x0): m for cell, m in reader.read([grid_row(texts)])}
+    grid = [grid_row((_as_text(c) for c in row), y) for y, row in enumerate(ws.iter_rows())]
+    addressees = {(c.y, c.x0): m for c, m in reader.addressees(c for row in grid for c in row)}
+    for y, row in enumerate(ws.iter_rows()):
+        texts = [c.text for c in grid[y]]
+        by_heading = {int(cell.x0): m for cell, m in reader.read([grid[y]])}
+        by_heading.update({x: m for (at, x), m in addressees.items() if at == y})
         for i, (cell, text) in enumerate(zip(row, texts)):
             if not text:
                 continue

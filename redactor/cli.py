@@ -49,6 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--list-types", action="store_true", help="list categories and exit")
     g.add_argument("--pattern", action="append", type=_parse_pattern, default=[],
                    metavar="NAME=REGEX", help="add a custom regex (repeatable)")
+    g.add_argument("--hide", action="append", default=[], metavar="WORDS",
+                   help="always hide this name or phrase (repeatable)")
     g.add_argument("--no-keep-last4", dest="keep_last4", action="store_false",
                    help="redact the full value instead of keeping the last 4 digits")
     g.add_argument("--aggressive-accounts", action="store_true",
@@ -100,6 +102,7 @@ def config_from_args(args) -> RedactionConfig:
         ocr_mode=args.ocr,
         ocr_lang=args.ocr_lang,
         custom_patterns=list(args.pattern),
+        words=list(args.hide),
         strip_metadata=args.strip_metadata,
         suffix=args.suffix,
     )

@@ -65,6 +65,9 @@ class DetectorOptions:
     # arbitrary person names, not just labelled/titled ones.  Falls back to the
     # regex heuristics silently when spaCy or its model is unavailable.
     use_nlp: bool = True
+    # Names already found in this document (a names.NameIndex), so that repeats
+    # are caught too.  Detectors add to it as they go.
+    known_names: object = None
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +132,8 @@ def detect_ssn(text: str, opts: DetectorOptions) -> Iterator[Match]:
             continue
         # Require a separator OR an explicit context keyword when it's 9 bare
         # digits, otherwise every 9-digit number looks like an SSN.
-        has_sep = bool(m.group(2) or m.group(4))
+        # Only one separator ("75201-1234") is a ZIP code, not an SSN.
+        has_sep = bool(m.group(2) and m.group(4))
         if not has_sep and not _has_keyword(text, m.start(), ("ssn", "social security")):
             continue
         start, end = m.start(), m.end()
@@ -343,8 +347,9 @@ def _has_keyword(
 # format, so detection is best-effort:
 #   * Addresses have enough structure for reasonably precise regexes
 #     (street lines, "City, ST ZIP" lines, PO boxes).
-#   * Names are caught from titles (Dr./Mr./...) and from labels that are
-#     normally followed by a name ("Account holder:", "Dear ...").  When the
+#   * Names are caught from titles (Dr./Mr./...), from labels that are
+#     normally followed by a name ("Account holder:", "Dear ..."), and by
+#     looking words up in name lists (see names.py).  When the
 #     optional spaCy NER model is installed, it additionally flags arbitrary
 #     person names anywhere in the text.
 # Addresses are opt-in (default_on=False) because they are noisier than the
@@ -423,12 +428,21 @@ _NAME_LABEL_RE = re.compile(
     rf"(?:[ \t]*[:,]\s*|[ \t]{{1,2}})({_NAME_CORE})"
 )
 
+# After a colon the name may also be in capitals: "INDN:MARIA LOPEZ CO ID:".
+_CAPS = r"[A-Z][A-Za-z'’.\-]*"
+_CAPS_LABEL_RE = re.compile(
+    r"\b(?i:(?:account (?:holder|owner)|cardholder|customer|client|patient|member|insured|"
+    r"beneficiary|applicant|employee|contractor|payee|recipient|individual|ind|full)(?: name)?"
+    r"|name|indn|attn|bill to|ship to|sold to|pay to the order of)"
+    rf"(?:[ \t]*:[ \t]*|(?<=order of)[ \t]+|(?<=ORDER OF)[ \t]+)({_CAPS}(?:,?[ \t]?[ \t]?{_CAPS}){{0,3}})"
+)
+
 # Words that follow those labels, or fill the cells around them, without being
 # part of anyone's name ("Customer Service", "Employee Number").
 NOT_NAMES = frozenset(
-    "account accounts address agreement amount balance benefits check code contact copy cost "
+    "account accounts address agreement amount balance benefits check co code conf contact copy cost "
     "count credit customer date debit deductions department dept description details discount due "
-    "earnings email employee employer federal fica fee gross handbook hours id info information "
+    "earnings email employee employer fdic federal fica fee gross handbook hours id info information "
     "invoice item job loan medicare member memo method name net no note notes number office order "
     "overtime paid pay payment payroll period phone position price quantity rate ref reference "
     "register regular relations report salary sales savings checking section security service "
@@ -441,16 +455,18 @@ def _trim_name(text: str, start: int, end: int) -> tuple[int, int]:
     """Cut a labelled name short at the first word that cannot be part of it."""
     for word in re.finditer(r"\S+", text[start:end]):
         if word.group().strip(".,").lower() in NOT_NAMES:
-            end = start + len(text[start:start + word.start()].rstrip())
+            end = start + len(text[start:start + word.start()].rstrip(" \t,"))
             break
     return start, end
 
 
 def detect_name(text: str, opts: DetectorOptions) -> Iterator[Match]:
-    spans: list[tuple[int, int]] = []
+    from .names import payment_spans, person_spans
+
+    spans = person_spans(text) + payment_spans(text)
     for m in _TITLED_NAME_RE.finditer(text):
         spans.append((m.start(), m.end()))
-    for m in _NAME_LABEL_RE.finditer(text):
+    for m in (*_NAME_LABEL_RE.finditer(text), *_CAPS_LABEL_RE.finditer(text)):
         s, e = _trim_name(text, m.start(1), m.end(1))
         if e > s:
             spans.append((s, e))
@@ -462,6 +478,10 @@ def detect_name(text: str, opts: DetectorOptions) -> Iterator[Match]:
         except Exception:
             # spaCy missing / model absent / any NER failure -> regex only.
             pass
+    if opts.known_names is not None:
+        for s, e in _dedupe_spans(spans):
+            opts.known_names.learn(text[s:e])
+        spans += opts.known_names.spans(text)
     for s, e in _dedupe_spans(spans):
         yield Match("name", s, e, text[s:e], s, e)
 

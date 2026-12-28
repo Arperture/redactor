@@ -7,6 +7,7 @@ the tool works without it, so everything here degrades gracefully when neither
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -103,6 +104,19 @@ def image_to_lines(image, lang: str = "eng") -> list[tuple[str, list[OcrWord]]]:
     boxes).  Callers run the PI detectors over ``line_text`` and map the matched
     offsets back onto the word boxes.
     """
+    key = (lang, image.size, image.mode, hashlib.sha256(image.tobytes()).digest())
+    if key not in _recent:
+        if len(_recent) >= 500:
+            _recent.clear()
+        _recent[key] = _read_lines(image, lang)
+    return _recent[key]
+
+
+# Files are read twice (see pipeline.redact_file); only recognise text once.
+_recent: dict[tuple, list[tuple[str, list[OcrWord]]]] = {}
+
+
+def _read_lines(image, lang: str) -> list[tuple[str, list[OcrWord]]]:
     import pytesseract
     from pytesseract import Output
 

@@ -39,7 +39,7 @@ a = Analysis(
     [os.path.join(SPEC_DIR, "launcher.py")],
     pathex=[PROJECT_ROOT],
     binaries=[],
-    datas=[],
+    datas=[(os.path.join(PROJECT_ROOT, "redactor", "data"), "redactor/data")],
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
