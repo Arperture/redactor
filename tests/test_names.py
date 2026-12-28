@@ -131,9 +131,46 @@ def test_names_in_running_text(text):
     "Direct Deposit", "Interest Earned", "Mobile Deposit", "Purchase Authorized", "Credit Card Payment",
     "BENJAMIN MOORE", "Hilton Garden Inn", "ST LOUIS MO", "Fort Wayne IN", "Olive Garden", "Mark Up",
     "Virginia West", "Bill Payment", "Member FDIC", "Grant Income", "Chase Sapphire",
-    "Royal Farm", "Ruby Salon", "Grace Church", "Holly Grill"])
+    "Royal Farm", "Ruby Salon", "Grace Church", "Holly Grill",
+    "JACK IN THE BOX", "BROOKLYN NY", "Harry Winston", "WESLEY CHAPEL FL", "T-MOBILE", "J CREW",
+    "January February", "Trans Date", "Interest Charge on Purchases", "Totals Year-to-Date"])
 def test_everyday_statement_words_stay(text):
     assert redact(text) == text
+
+
+def test_card_statement_sections(tmp_path):
+    """Each cardholder heads a section; the surname is on no list."""
+    lines = ["OSWIN QUILLFORD #4998: Total Transactions", "ROXANNE ZELLICKS #8854: Payments, Credits and Adjustments",
+             "Trans Date Post Date Description Amount", "ROXANNE ZELLICKS #8854: Transactions",
+             "Mar 26 Mar 27 VILLAGE OUTFITTERS LLCPUNTA GORDAFL $42.79", "Apr 6 Apr 8 DANCE KING STUDIOSLEESBURGVA $118.45",
+             "ROXANNE ZELLICKS #8854: Total Transactions", "Refund to Zellicks"]
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for i, line in enumerate(lines):
+        page.insert_text((60, 80 + i * 24), line, fontsize=11)
+    doc.save(tmp_path / "s.pdf")
+    text = pymupdf.open(run(tmp_path / "s.pdf"))[0].get_text()
+    assert [w for w in ("OSWIN", "QUILLFORD", "ROXANNE", "ZELLICKS", "Zellicks") if w in text] == []
+    assert [w for w in ("#8854", "VILLAGE OUTFITTERS LLCPUNTA GORDAFL", "DANCE KING STUDIOSLEESBURGVA", "Total Transactions")
+            if w not in text] == []
+
+
+@pytest.mark.parametrize("text", [
+    "ROXANNE ZELLICKS", "JOHN & MARIA LOPEZ", "John and Maria Lopez", "LOPEZ MARIA T", "M LOPEZ", "J.P. Smith",
+    "maria lopez", "MARIA_LOPEZ", "LOPEZ,MARIA", "PAYROLL-MARIA LOPEZ", "MARIA LOPEZ-PAYROLL", "MARIA LOPEZ4417",
+    "ORIG CO NAME:GUSTO IND NAME:LOPEZ MARIA"])
+def test_name_layouts(text):
+    out = redact(text)
+    assert [w for w in ("ROXANNE", "ZELLICKS", "JOHN", "John", "MARIA", "Maria", "maria", "LOPEZ", "Lopez", "lopez",
+                        "Smith", "J.P") if w in out] == []
+
+
+@pytest.mark.parametrize("address", [
+    ["123 MAIN ST", "DALLAS, TEXAS 75201"], ["ONE MAIN PLAZA", "DALLAS TX 75201"], ["123 MAIN ST", "DALLAS TX", "75201"]])
+def test_address_layouts(address, tmp_path):
+    (tmp_path / "s.txt").write_text("\n".join(["BLUE HERON DESIGN", *address]))
+    text = run(tmp_path / "s.txt").read_text()
+    assert "HERON" not in text and address[0] in text
 
 
 def test_ssn_with_one_separator_needs_a_label():
