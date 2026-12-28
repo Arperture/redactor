@@ -5,4 +5,6 @@ Name lists used to recognise people offline.
   regions (MIT License, Copyright (c) 2012 Daniele Faraglia and contributors). Permission is
   granted, free of charge, to use, copy, modify and distribute them provided this notice is
   kept; they are provided "as is", without warranty of any kind.
+- `words.txt.gz`: Webster's Second International Dictionary, 1934 (public domain), used to
+  tell unlisted surnames from ordinary words.
 - A small hand-written set of more recent given names.

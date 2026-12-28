@@ -429,9 +429,9 @@ _NAME_LABEL_RE = re.compile(
 )
 
 # After a colon the name may also be in capitals: "INDN:MARIA LOPEZ CO ID:".
-_CAPS = r"[A-Z][A-Za-z'’.\-]*"
+_CAPS = r"(?!\w+(?: NAME)?:)[A-Z][A-Za-z'’.\-]*"
 _CAPS_LABEL_RE = re.compile(
-    r"\b(?i:(?:account (?:holder|owner)|cardholder|customer|client|patient|member|insured|"
+    r"\b(?<!\bCO )(?i:(?:account (?:holder|owner)|cardholder|customer|client|patient|member|insured|"
     r"beneficiary|applicant|employee|contractor|payee|recipient|individual|ind|full)(?: name)?"
     r"|name|indn|attn|bill to|ship to|sold to|pay to the order of)"
     rf"(?:[ \t]*:[ \t]*|(?<=order of)[ \t]+|(?<=ORDER OF)[ \t]+)({_CAPS}(?:,?[ \t]?[ \t]?{_CAPS}){{0,3}})"
@@ -442,7 +442,7 @@ _CAPS_LABEL_RE = re.compile(
 NOT_NAMES = frozenset(
     "account accounts address agreement amount balance benefits check co code conf contact copy cost "
     "count credit customer date debit deductions department dept description details discount due "
-    "earnings email employee employer fdic federal fica fee gross handbook hours id info information "
+    "earnings email employee employer fdic federal from fica fee gross handbook hours id info information "
     "invoice item job loan medicare member memo method name net no note notes number office order "
     "overtime paid pay payment payroll period phone position price quantity rate ref reference "
     "register regular relations report salary sales savings checking section security service "
@@ -461,9 +461,9 @@ def _trim_name(text: str, start: int, end: int) -> tuple[int, int]:
 
 
 def detect_name(text: str, opts: DetectorOptions) -> Iterator[Match]:
-    from .names import payment_spans, person_spans
+    from .names import card_owner_spans, payment_spans, person_spans
 
-    spans = person_spans(text) + payment_spans(text)
+    spans = person_spans(text) + payment_spans(text) + card_owner_spans(text)
     for m in _TITLED_NAME_RE.finditer(text):
         spans.append((m.start(), m.end()))
     for m in (*_NAME_LABEL_RE.finditer(text), *_CAPS_LABEL_RE.finditer(text)):

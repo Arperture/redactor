@@ -77,7 +77,7 @@ Names are on by default. Addresses are **opt-in** (tick them in the app).
 - **Always hide**: type a client's business name, or any name that gets missed, in the app
   (or use `--hide "Blue Heron"`).
 
-A first or last name on its own is missed, and so are unusual names without a label. A
+A first or last name on its own is usually missed, and so are some unusual names without a label. A
 company named after a person may be hidden by mistake.
 
 **Full NER** — developers can add a language model to catch more names in sentences:
