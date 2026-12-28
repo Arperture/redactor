@@ -40,6 +40,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -110,30 +112,11 @@ jobs:
           grep 'payroll.xlsx' log.txt | grep -q 'bank_account×1' || { echo "::error::workbook not redacted"; exit 1; }
           grep 'statement.pdf' log.txt | grep -q 'name×2' || { echo "::error::statement names not redacted"; exit 1; }
           codesign --verify --deep --strict "$app" && echo "Signature intact after use"
-      - name: Upload executable
-        uses: actions/upload-artifact@v4
-        with:
-          name: Redactor-${{ runner.os }}
-          path: release/*
-          if-no-files-found: error
-
-  release:
-    name: Attach executables to release
-    needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download all built executables
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-      - name: Publish release with executables
+      # Straight to the release: saved build artifacts fill the account's storage
+      # quota (about 100 MB per platform per run) and then block every build.
+      - name: Attach executable to release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            artifacts/Redactor-Linux/*
-            artifacts/Redactor-Windows/*
-            artifacts/Redactor-macOS/*
+          files: release/*
           fail_on_unmatched_files: true
