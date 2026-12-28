@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Iterable, Sequence
 
 from .detectors import DATE_RE, DetectorOptions, Match, NOT_NAMES, _keep_last4_span
+from .names import addressees as find_addressees
 
 
 @dataclass
@@ -23,11 +24,20 @@ class Cell:
     x1: float
     line: int = 0   # which line of the source this came from
     start: int = 0  # offset of ``text`` within that line
+    y: float = 0    # vertical position, for spotting address blocks
+    h: float = 0.5  # height of the text, in the same unit
 
 
 # -- headings ---------------------------------------------------------------
 
+_PEOPLE = (r"(?:employee|customer|client|payee|contractor|worker|cardholder|account (?:holder|owner)|"
+           r"member|tenant|patient|beneficiary|recipient|sender|buyer|seller|owner|contact|signer|"
+           r"donor|guest|student|technician)s?")
 _HEADINGS = (
+    ("name", re.compile(
+        rf"^{_PEOPLE}$|^{_PEOPLE} (?:.* )?name\b|^name on (?:account|card|check)$"
+        r"|^(?:bill|billed|ship|shipped|sold|paid|pay) to(?: name)?$"
+        r"|^(?:first|last|middle|full|legal|given|family|sur) ?name\b|^name(?: (?:first|last|middle|mi))*$")),
     ("ssn", re.compile(r"\bssno?\b|\bss (?:no|num|number)\b|\bss#|social security|\bsoc sec\b")),
     ("tax_id", re.compile(r"\b(?:f?ein|i?tin)\b|\btax ?(?:payer)? ?id|\bemployer id|\bfederal id")),
     ("routing_number", re.compile(r"\brouting\b|\baba\b|\brtn\b|\btransit\b")),
@@ -35,11 +45,6 @@ _HEADINGS = (
     ("bank_account", re.compile(
         r"(?:\baccount|acct|accnt)\b(?!.*\b(?:name|type|balance|description|title|holder|owner)\b)"
         r"|\ba/c\b|\biban\b")),
-    ("name", re.compile(
-        r"^(?:(?:employee|customer|client|payee|contractor|worker|cardholder|account holder|"
-        r"account owner|member|tenant|patient|beneficiary|recipient)s?(?: (?:full |legal )?name)?"
-        r"|(?:employee |customer |client |payee |contractor )?(?:first|last|middle|full|legal|given|family)"
-        r" ?name|sur ?name|name)(?: (?:first|last|middle|name|mi))*$")),
     ("address", re.compile(r"^(?:(?:home|mailing|street|billing|shipping|employee|customer) )?"
                            r"(?:address|street)(?: (?:line )?\d)?$|^city$|^zip(?: code)?$")),
 )
@@ -152,6 +157,17 @@ class TableReader:
                       if category in self.categories]
         return found
 
+    def addressees(self, cells: Iterable[Cell]) -> list[tuple[Cell, list[Match]]]:
+        """Names printed above a mailing address, as on a statement."""
+        if "name" not in self.categories:
+            return []
+        out = []
+        for cell in find_addressees(cells):
+            if self.opts.known_names is not None:
+                self.opts.known_names.learn(cell.text)
+            out.append((cell, [Match("name", 0, len(cell.text), cell.text, 0, len(cell.text))]))
+        return out
+
     def _beside_label(self, row, labels) -> dict:
         """"Account Number | 000123456789" laid out across a row."""
         hits = {}
@@ -185,9 +201,9 @@ class TableReader:
 
 # -- building rows ----------------------------------------------------------
 
-def grid_row(values: Iterable[str]) -> list[Cell]:
+def grid_row(values: Iterable[str], y: int = 0) -> list[Cell]:
     """Cells of a real table row; the column number is the position."""
-    return [Cell(v, i, i + 0.9) for i, v in enumerate(values)]
+    return [Cell(v, i, i + 0.9, y=y) for i, v in enumerate(values)]
 
 
 def text_rows(text: str, suffix: str = "") -> tuple[list[list[Cell]], bool]:
@@ -257,6 +273,9 @@ def layout_matches(lines, reader: TableReader, gap: float) -> dict[int, list[Mat
                 boxes = [w[2] for w in group]
                 cells.append((min(b[1] for b in boxes), max(b[3] for b in boxes),
                               Cell(text[s:e], boxes[0][0], boxes[-1][2], n, s)))
+                y0, y1, cell = cells[-1]
+                # OCR boxes hug the ink, so they are shorter than the font.
+                cell.y, cell.h = (y0 + y1) / 2, (y1 - y0) * (1.4 if gap > 0.9 else 1)
                 group = []
             if word:
                 group.append(word)
@@ -270,7 +289,8 @@ def layout_matches(lines, reader: TableReader, gap: float) -> dict[int, list[Mat
             rows.append([y0, y1, [cell]])
 
     out: dict[int, list[Match]] = {}
-    for cell, matches in reader.read(sorted(r[2], key=lambda c: c.x0) for r in rows):
+    found = reader.read(sorted(r[2], key=lambda c: c.x0) for r in rows)
+    for cell, matches in found + reader.addressees(c[2] for c in cells):
         out.setdefault(cell.line, []).extend(shift(m, cell.start) for m in matches)
     return out
 

@@ -9,6 +9,7 @@ from typing import Literal
 from .detectors import (
     Detector,
     DetectorOptions,
+    Match,
     compile_custom_pattern,
     default_categories,
 )
@@ -53,6 +54,12 @@ class RedactionConfig:
     # Extra user-supplied regexes.
     custom_patterns: list[CustomPattern] = field(default_factory=list)
 
+    # Names or phrases to hide wherever they appear, in any case.
+    words: list[str] = field(default_factory=list)
+
+    # Names found so far in the current document (set by the pipeline).
+    known_names: object = field(default=None, repr=False, compare=False)
+
     # Privacy hygiene: strip document metadata (author, title, producer...) from
     # supported outputs.
     strip_metadata: bool = True
@@ -65,10 +72,17 @@ class RedactionConfig:
             keep_last4=self.keep_last4,
             aggressive_accounts=self.aggressive_accounts,
             use_nlp=self.use_nlp,
+            known_names=self.known_names,
         )
 
     def custom_detectors(self) -> list[Detector]:
         dets: list[Detector] = []
+        if self.words:
+            from .names import NameIndex
+
+            index = NameIndex(self.words)
+            dets.append(lambda text, opts: (
+                Match("your_words", s, e, text[s:e], s, e) for s, e in index.spans(text)))
         for cp in self.custom_patterns:
             try:
                 dets.append(compile_custom_pattern(cp.name, cp.pattern))

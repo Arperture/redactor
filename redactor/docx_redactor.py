@@ -13,15 +13,25 @@ from pathlib import Path
 from .config import RedactionConfig
 from .detectors import find_matches, merge_redaction_spans
 from .report import FileReport
-from .tables import TableReader, add_matches, grid_row, shift, value_matches
+from .tables import Cell, TableReader, add_matches, grid_row, shift, value_matches
 from .text_redactor import BLOCK
 
 
 def _iter_paragraphs(container, reader, category=None):
-    """Yield ``(paragraph, category_from_table_heading, tabbed_matches)``."""
+    """Yield ``(paragraph, category_from_table_heading, tab_reader, addressee_matches)``."""
     tabs = reader()  # columns lined up with tabs instead of a real table
-    for p in getattr(container, "paragraphs", []):
-        yield p, category, tabs
+    paragraphs = list(getattr(container, "paragraphs", []))
+    lines = []  # an address may be one paragraph with line breaks, or several
+    for n, p in enumerate(paragraphs):
+        start = 0
+        for line in "".join(r.text for r in _runs(p)).split("\n"):
+            lines.append(Cell(line, 0, 1, n, start, y=len(lines)))
+            start += len(line) + 1
+    names: dict = {}
+    for cell, found in tabs.addressees(lines):
+        names.setdefault(cell.line, []).extend(shift(m, cell.start) for m in found)
+    for n, p in enumerate(paragraphs):
+        yield p, category, tabs, names.get(n, [])
     for table in getattr(container, "tables", []):
         headings = reader()
         for row in table.rows:
@@ -93,7 +103,7 @@ def _warn_unchecked(document, report: FileReport) -> None:
 
 
 def _redact_paragraph(
-    paragraph, category, tabs, config: RedactionConfig, opts, custom, report: FileReport
+    paragraph, category, tabs, names, config: RedactionConfig, opts, custom, report: FileReport
 ) -> None:
     runs = _runs(paragraph)
     if not runs:
@@ -108,7 +118,7 @@ def _redact_paragraph(
     if not text:
         return
 
-    extra = value_matches(category, text, opts, exact=True) if category else []
+    extra = names + (value_matches(category, text, opts, exact=True) if category else [])
     if "\t" in text:
         cells, pos = grid_row(text.split("\t")), 0
         for cell in cells:
@@ -158,13 +168,13 @@ def redact_docx(source: Path, output: Path, config: RedactionConfig) -> FileRepo
 
     opts = config.detector_options()
     custom = config.custom_detectors()
-    for paragraph, category, tabs in _all_paragraphs(
+    for paragraph, category, tabs, names in _all_paragraphs(
         document, lambda: TableReader(config.categories, opts)
     ):
-        _redact_paragraph(paragraph, category, tabs, config, opts, custom, report)
+        _redact_paragraph(paragraph, category, tabs, names, config, opts, custom, report)
     no_tabs = TableReader((), opts)
     for paragraph in _text_boxes(document):
-        _redact_paragraph(paragraph, None, no_tabs, config, opts, custom, report)
+        _redact_paragraph(paragraph, None, no_tabs, [], config, opts, custom, report)
     _redact_links(document, config, opts, custom, report)
     _warn_unchecked(document, report)
 

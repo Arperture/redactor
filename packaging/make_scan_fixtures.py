@@ -1,4 +1,4 @@
-"""Write fake scans and a payroll workbook for the packaged-app check."""
+"""Write fake scans, a bank statement and a payroll workbook for the packaged-app check."""
 
 import sys
 from pathlib import Path
@@ -22,6 +22,13 @@ for name, text in (("scanned.pdf", ""), ("mixed.pdf", "Please see the attached c
         page.insert_text((72, 72), text)
     page.insert_image(pymupdf.Rect(72, 100, 472, 220), stream=png)
     doc.save(out / name)
+
+doc = pymupdf.open()
+page = doc.new_page()
+for i, line in enumerate(("MARIA LOPEZ", "123 MAIN ST APT 4", "DALLAS TX 75201-1234", "",
+                          "01/05 ZELLE PAYMENT TO JOHN SMITH 500.00")):
+    page.insert_text((72, 100 + 14 * i), line)
+doc.save(out / "statement.pdf")
 
 book = openpyxl.Workbook()
 book.active.append(["Employee", "Account Number", "Net Pay"])

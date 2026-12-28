@@ -51,7 +51,11 @@ def redact_text(
     else:
         rows, exact = text_rows(text, suffix)
         reader = TableReader(config.categories, config.detector_options(), exact)
-        extra = [shift(m, cell.start) for cell, found in reader.read(rows) for m in found]
+        for y, row in enumerate(rows):
+            for cell in row:
+                cell.y = y
+        found = reader.read(rows) + reader.addressees(c for row in rows for c in row)
+        extra = [shift(m, cell.start) for cell, ms in found for m in ms]
     matches = add_matches(matches, extra)
     redacted, spans = apply_matches(text, matches)
     return redacted, matches, spans

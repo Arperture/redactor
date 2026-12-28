@@ -42,7 +42,7 @@ class RedactorApp:
         self._dnd = root is not None
         self.root = root or tk.Tk()
         self.root.title(APP_TITLE)
-        self.root.geometry("980x720")
+        self.root.geometry("980x780")
         self.root.minsize(900, 660)
 
         self.inputs: list[Path] = []
@@ -137,7 +137,7 @@ class RedactorApp:
 
         # Custom pattern (full-width row so it never gets clipped)
         custom_frame = ttk.LabelFrame(main, text="Custom pattern (optional)")
-        custom_frame.grid(row=2, column=0, columnspan=2, sticky="ew", **pad)
+        custom_frame.grid(row=3, column=0, columnspan=2, sticky="ew", **pad)
         custom_frame.columnconfigure(1, weight=0)
         custom_frame.columnconfigure(3, weight=1)
         self.custom_name = tk.StringVar()
@@ -147,9 +147,17 @@ class RedactorApp:
         ttk.Label(custom_frame, text="Regex:").grid(row=0, column=2, padx=4)
         ttk.Entry(custom_frame, textvariable=self.custom_regex).grid(row=0, column=3, sticky="ew", padx=4)
 
+        # Names the app can't know about, such as a client's business
+        hide_frame = ttk.LabelFrame(
+            main, text="Always hide these names or words (optional, separate with commas)")
+        hide_frame.grid(row=2, column=0, columnspan=2, sticky="ew", **pad)
+        hide_frame.columnconfigure(0, weight=1)
+        self.hide_var = tk.StringVar()
+        ttk.Entry(hide_frame, textvariable=self.hide_var).grid(row=0, column=0, sticky="ew", padx=4, pady=4)
+
         # Output
         out_frame = ttk.LabelFrame(main, text="Output folder (blank = beside each input)")
-        out_frame.grid(row=3, column=0, columnspan=2, sticky="ew", **pad)
+        out_frame.grid(row=4, column=0, columnspan=2, sticky="ew", **pad)
         out_frame.columnconfigure(0, weight=1)
         self.out_var = tk.StringVar()
         ttk.Entry(out_frame, textvariable=self.out_var).grid(row=0, column=0, sticky="ew", padx=4, pady=4)
@@ -157,7 +165,7 @@ class RedactorApp:
 
         # Action row
         action = ttk.Frame(main)
-        action.grid(row=4, column=0, columnspan=2, sticky="ew", **pad)
+        action.grid(row=5, column=0, columnspan=2, sticky="ew", **pad)
         action.columnconfigure(1, weight=1)
         self.run_btn = ttk.Button(action, text="Redact", command=self._start)
         self.run_btn.grid(row=0, column=0, padx=4)
@@ -168,8 +176,8 @@ class RedactorApp:
 
         # Log
         log_frame = ttk.LabelFrame(main, text="Log")
-        log_frame.grid(row=5, column=0, columnspan=2, sticky="nsew", **pad)
-        main.rowconfigure(5, weight=1)
+        log_frame.grid(row=6, column=0, columnspan=2, sticky="nsew", **pad)
+        main.rowconfigure(6, weight=1)
         log_frame.rowconfigure(0, weight=1)
         log_frame.columnconfigure(0, weight=1)
         self.log = tk.Text(log_frame, height=8, wrap="word", state="disabled")
@@ -236,6 +244,7 @@ class RedactorApp:
             ocr_mode=self.ocr_var.get(),
             strip_metadata=self.meta_var.get(),
             custom_patterns=custom,
+            words=[w.strip() for w in self.hide_var.get().split(",") if w.strip()],
         )
 
     def _start(self) -> None:
@@ -247,7 +256,7 @@ class RedactorApp:
             messagebox.showinfo(APP_TITLE, "Add some files or folders first.")
             return
         config = self._build_config()
-        if not config.categories and not config.custom_patterns:
+        if not (config.categories or config.custom_patterns or config.words):
             messagebox.showinfo(APP_TITLE, "Select at least one thing to redact.")
             return
         bad = config.invalid_custom_patterns()
